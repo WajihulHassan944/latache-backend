@@ -268,6 +268,7 @@ export class AdminTaskersService {
     });
     if (!tasker) throw new NotFoundException('Tasker not found');
 
+    const currency = await this.platformSettings.currencyContext();
     const [earnings, payouts, bookingStatus, complaints, auditRows] = await Promise.all([
       this.prisma.taskerWalletLedgerEntry.aggregate({
         where: { taskerId, kind: 'earning', status: 'settled' },
@@ -313,7 +314,8 @@ export class AdminTaskersService {
         id: String(item.service.id),
         name: item.service.name ?? '',
         slug: item.service.slug ?? '',
-        hourlyRate: money(item.hourlyRate),
+        // Stored in canonical USD; shown in the platform currency like everywhere else.
+        hourlyRate: this.platformSettings.convertUsdAmount(Number(item.hourlyRate), currency),
         yearsOfExperience: item.yearsOfExperience,
         description: item.description ?? '',
       })),
