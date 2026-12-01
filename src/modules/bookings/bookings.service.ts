@@ -511,6 +511,11 @@ export class BookingsService {
           ).map((review) => review.bookingId),
         )
       : new Set<number>();
+    // A pending request expires automatically after the configured window;
+    // the Tasker's new-request pop-up shows the time left.
+    const pendingMinutes = rows.some((row) => row.status === 'pending')
+      ? (await this.platformSettings.bookingPendingExpiryPolicy()).pendingMinutes
+      : 0;
     return {
       bucket,
       page,
@@ -520,6 +525,11 @@ export class BookingsService {
       items: rows.map((row) => ({
         ...this.serialize(row, user.id, nameMap.get(row.service.id) ?? row.service.name ?? ''),
         reviewedByMe: reviewed.has(row.id),
+        requestedAt: row.createdAt.toISOString(),
+        respondBy:
+          row.status === 'pending'
+            ? new Date(row.createdAt.getTime() + pendingMinutes * 60_000).toISOString()
+            : null,
       })),
     };
   }

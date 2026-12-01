@@ -311,6 +311,8 @@ export class AdminBookingsService {
       attachments: Array.isArray(booking.attachments) ? booking.attachments : [],
       workVerification: workVerificationView(booking),
       lifecycle: {
+        requestedAt: booking.createdAt.toISOString(),
+        paidAt: booking.capturedAt?.toISOString() ?? null,
         confirmedAt: booking.confirmedAt?.toISOString() ?? null,
         enRouteAt: booking.enRouteAt?.toISOString() ?? null,
         arrivedAt: booking.arrivedAt?.toISOString() ?? null,

@@ -66,6 +66,7 @@ describe('AdminTaskersService', () => {
       accountDeletion as never,
       platformSettings as never,
       { approvalBlocker: jest.fn().mockResolvedValue(null) } as never,
+      { refresh: jest.fn().mockResolvedValue(undefined) } as never,
     );
     return { service, prisma, audit };
   }

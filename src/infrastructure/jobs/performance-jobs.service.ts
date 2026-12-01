@@ -22,6 +22,7 @@ import { AdminCustomersService } from '../../modules/admin-dashboard/services/ad
 import { AccountingPostingService } from '../../modules/accounting/accounting-posting.service';
 import { InvoicesService } from '../../modules/invoices/invoices.service';
 import { SupportService } from '../../modules/support/support.service';
+import { TrustBadgesService } from '../../modules/taskers/trust-badges.service';
 
 const JOB_NAMES = {
   ReleaseEarnings: 'finance.release-mature',
@@ -48,6 +49,7 @@ const JOB_NAMES = {
   IssuePendingInvoices: 'invoices.issue-pending',
   PostAccountingJournal: 'accounting.post-journal',
   SupportQueueMaintenance: 'support.queue-maintenance',
+  RefreshTrustBadges: 'taskers.refresh-trust-badges',
 } as const;
 
 export interface QueueHealth {
@@ -95,6 +97,7 @@ export class PerformanceJobsService implements OnModuleInit, OnModuleDestroy {
   private readonly invoices: InvoicesService,
     private readonly accounting: AccountingPostingService,
     private readonly support: SupportService,
+    private readonly trustBadges: TrustBadgesService,
   ) {
     this.enabled = this.config.get<boolean>('jobs.enabled', false);
     this.workerEnabled = this.config.get<boolean>('jobs.workerEnabled', false);
@@ -244,6 +247,12 @@ export class PerformanceJobsService implements OnModuleInit, OnModuleDestroy {
         'maintain-disputes-v1',
         { every: this.config.get<number>('disputes.workerPollMs', 60_000) },
         { name: JOB_NAMES.MaintainDisputes, data: {} },
+      ),
+      queue.upsertJobScheduler(
+        'refresh-trust-badges-v1',
+        // Checked every 6 h; each Tasker is only recalculated once their badges are 30 days old.
+        { every: this.config.get<number>('trustBadges.pollMs', 21_600_000) },
+        { name: JOB_NAMES.RefreshTrustBadges, data: {} },
       ),
       queue.upsertJobScheduler(
         'maintain-elite-program-v1',
@@ -399,6 +408,8 @@ export class PerformanceJobsService implements OnModuleInit, OnModuleDestroy {
         return this.referrals.runOnce();
       case JOB_NAMES.MaintainDisputes:
         return this.disputes.runMaintenance();
+      case JOB_NAMES.RefreshTrustBadges:
+        return this.trustBadges.runDue();
       case JOB_NAMES.MaintainElite:
         return this.elite.runMaintenance(this.config.get<number>('elite.workerBatchSize', 200));
       case JOB_NAMES.DispatchFcmPush:

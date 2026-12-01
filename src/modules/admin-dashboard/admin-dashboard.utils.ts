@@ -141,6 +141,12 @@ export const workVerificationView = (booking: {
   workProofs: BookingWorkProof[];
   frontDoorVerifiedAt: Date | null;
   completionProofAt: Date | null;
+  workVerificationRequired?: boolean;
+  startWorkVerifiedAt?: Date | null;
+  startWorkOtpAttempts?: number;
+  completionVerifiedAt?: Date | null;
+  completionOtpAttempts?: number;
+  completionVerifiedByRole?: string | null;
 }) => {
   const proof = (kind: string) => booking.workProofs.find((item) => item.kind === kind) ?? null;
   const frontDoor = proof('front_door');
@@ -150,6 +156,18 @@ export const workVerificationView = (booking: {
     frontDoorVerifiedAt: booking.frontDoorVerifiedAt?.toISOString() ?? null,
     completionProof: completion ? workProofView(completion) : null,
     completionProofAt: booking.completionProofAt?.toISOString() ?? null,
+    // Codes themselves are stored only as hashes; the admin sees whether and when
+    // each was verified and how many attempts it took, never the digits.
+    required: booking.workVerificationRequired ?? false,
+    startCode: {
+      verifiedAt: booking.startWorkVerifiedAt?.toISOString() ?? null,
+      attempts: booking.startWorkOtpAttempts ?? 0,
+    },
+    completionCode: {
+      verifiedAt: booking.completionVerifiedAt?.toISOString() ?? null,
+      attempts: booking.completionOtpAttempts ?? 0,
+      verifiedByRole: booking.completionVerifiedByRole ?? null,
+    },
   };
 };
 

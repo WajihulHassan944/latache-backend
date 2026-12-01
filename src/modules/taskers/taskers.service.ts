@@ -18,7 +18,8 @@ import { PublicTaskerReviewsQueryDto } from './dto/public-tasker-reviews-query.d
 import { ReviewsService } from '../reviews/reviews.service';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { UploadsService } from '../uploads/uploads.service';
-import { SubmitOnboardingDto } from './dto/submit-onboarding.dto';
+import { IdentityFileSide, SubmitOnboardingDto } from './dto/submit-onboarding.dto';
+import { IdentityType } from '../../common/enums/identity-type.enum';
 import { TaskersRepository } from './taskers.repository';
 
 @Injectable()
@@ -47,14 +48,7 @@ export class TaskersService {
     // Verified up front (outside the transaction, since it calls out to
     // Cloudinary) so identityDocument always stores the server-confirmed
     // publicId/secureUrl rather than trusting the client's copy verbatim.
-    const verifiedDocument = dto.identity.document
-      ? await this.uploads.verifyTaskerIdentityDocument(user, {
-          publicId: dto.identity.document.publicId,
-          secureUrl: dto.identity.document.secureUrl,
-          mimeType: dto.identity.document.type,
-          originalFileName: dto.identity.document.name,
-        })
-      : null;
+    const verifiedDocument = await this.verifyIdentityFiles(user, dto);
 
     const submittedAt = new Date();
     await this.prisma.$transaction(async (transaction) => {
@@ -189,7 +183,8 @@ export class TaskersService {
           userId,
           serviceId: serviceIdBySlug.get(service.slug) as number,
           hourlyRate: (canonicalRateBySlug.get(service.slug) as number).toFixed(6),
-          yearsOfExperience: dto.yearsOfExperience,
+          yearsOfExperience: service.yearsOfExperience ?? dto.yearsOfExperience,
+          description: service.description?.trim() || null,
         })),
       });
 
@@ -230,6 +225,14 @@ export class TaskersService {
           serviceAreaRadiusKm: dto.serviceArea.radiusKm,
           serviceAreaCity: dto.serviceArea.city ?? null,
           serviceAreaArea: dto.serviceArea.area ?? null,
+          ...(dto.profile
+            ? {
+                profilePicture: dto.profile.profilePhoto,
+                coverPhoto: dto.profile.coverPhoto ?? null,
+                tagline: dto.profile.tagline.trim(),
+                aboutMe: dto.profile.aboutMe.trim(),
+              }
+            : {}),
           onboardingStatus: 'pending_review',
           submittedAt,
         },
@@ -241,6 +244,52 @@ export class TaskersService {
       status: 'pending_review',
       submittedAt: submittedAt.toISOString(),
     };
+  }
+
+  /**
+   * Verifies every uploaded identity page against Cloudinary. The stored JSON
+   * keeps the first page's fields at the top level (what older readers and
+   * the mobile apps expect) and lists every page under `files`.
+   * An ID card, passport or residency permit needs a front and a back side;
+   * that rule applies when the client sends `documents` (the web onboarding).
+   * Clients that still send a single `document` keep working unchanged.
+   */
+  private async verifyIdentityFiles(user: User, dto: SubmitOnboardingDto) {
+    const files = dto.identity.documents;
+    if (!files?.length) {
+      return dto.identity.document
+        ? this.uploads.verifyTaskerIdentityDocument(user, {
+            publicId: dto.identity.document.publicId,
+            secureUrl: dto.identity.document.secureUrl,
+            mimeType: dto.identity.document.type,
+            originalFileName: dto.identity.document.name,
+          })
+        : null;
+    }
+
+    if (dto.identity.idType !== IdentityType.ElectricityBill) {
+      const sides = new Set(files.map((file) => file.side));
+      if (!sides.has(IdentityFileSide.Front) || !sides.has(IdentityFileSide.Back)) {
+        throw new BadRequestException({
+          code: 'IDENTITY_FRONT_AND_BACK_REQUIRED',
+          message: 'Please upload both the front and the back of your document.',
+        });
+      }
+    }
+
+    const verified = [];
+    for (const file of files) {
+      const reference = await this.uploads.verifyTaskerIdentityDocument(user, {
+        publicId: file.publicId,
+        secureUrl: file.secureUrl,
+        mimeType: file.type,
+        originalFileName: file.name,
+      });
+      verified.push({ ...reference, side: file.side });
+    }
+    const order = { front: 0, back: 1, page: 2 } as const;
+    verified.sort((left, right) => order[left.side] - order[right.side]);
+    return { ...verified[0], files: verified };
   }
 
   async list(

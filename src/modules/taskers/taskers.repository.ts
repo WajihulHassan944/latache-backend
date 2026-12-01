@@ -10,6 +10,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { Prisma, type Service } from '../../generated/prisma/client';
 import { ListTaskersQueryDto } from './dto/list-taskers-query.dto';
 import { LocaleService } from '../localization/locale.service';
+import { publicTrustBadges } from './trust-badges.util';
 
 type Numeric = number | string | { toString(): string };
 
@@ -41,6 +42,11 @@ interface TaskerListRow {
   eliteProfileBadgeVisible: boolean;
   planSearchRank: number;
   planBadge: string | null;
+  tagline: string | null;
+  coverPhoto: string | null;
+  skillSummary: Array<{ slug: string | null; icon: string | null; name: string | null; yearsOfExperience: number | null }> | null;
+  trustBadges: unknown;
+  trustBadgesOverride: unknown;
 }
 
 interface CountRow {
@@ -247,6 +253,20 @@ export class TaskersRepository {
           u."reviewsCount", u."bio", u."completedTasks", u."yearsOfExperience", u."vehicles", u."workImages",
           u."isElite", u."serviceAreaLat", u."serviceAreaLng", u."serviceAreaRadiusKm",
           u."serviceAreaCity", u."serviceAreaArea", u."submittedAt",
+          u."tagline", u."coverPhoto",
+          (
+            SELECT COALESCE(json_agg(json_build_object(
+              'slug', sk_s."slug",
+              'icon', sk_s."icon",
+              'name', COALESCE(sk_t."name", sk_s."name"),
+              'yearsOfExperience', sk_us."yearsOfExperience"
+            ) ORDER BY sk_us."yearsOfExperience" DESC NULLS LAST, sk_us."id" ASC), '[]'::json)
+            FROM "UserServices" sk_us
+            INNER JOIN "Services" sk_s ON sk_s."id" = sk_us."serviceId"
+            LEFT JOIN "ServiceTranslations" sk_t ON sk_t."serviceId" = sk_s."id" AND sk_t."locale" = ${locale}
+            WHERE sk_us."userId" = u."id"
+          ) AS "skillSummary",
+          tpb."trustBadges", tpb."trustBadgesOverride",
           representative."hourlyRate", representative."serviceSlug",
           ${distanceExpr} AS "distanceKm",
           COALESCE(et."rank", 0)::int AS "eliteRank",
@@ -263,6 +283,7 @@ export class TaskersRepository {
           ts."planId" AS "planBadge"
         FROM "Users" u
         INNER JOIN representative ON representative."userId" = u."id"
+        LEFT JOIN "TaskerProfiles" tpb ON tpb."userId" = u."id"
         LEFT JOIN "EliteTiers" et ON et."id" = u."eliteTierId" AND et."isActive" = TRUE
         LEFT JOIN "TaskerSubscriptions" ts ON ts."taskerId" = u."id" AND ts."status" = 'active'
         WHERE ${Prisma.join(eligibleConditions, ' AND ')}
@@ -316,6 +337,15 @@ export class TaskersRepository {
         eliteTier: row.eliteTierCode ? { code: row.eliteTierCode, rank: row.eliteRank } : null,
         eliteProfileBadgeVisible: Boolean(row.eliteProfileBadgeVisible),
         planBadge: row.planBadge,
+        tagline: row.tagline ?? '',
+        coverPhoto: row.coverPhoto ?? '',
+        topSkills: (row.skillSummary ?? []).slice(0, 2).map((skill) => ({
+          slug: skill.slug ?? '',
+          icon: skill.icon ?? '',
+          name: skill.name ?? '',
+          yearsOfExperience: skill.yearsOfExperience,
+        })),
+        trustBadges: publicTrustBadges(row.trustBadges, row.trustBadgesOverride),
         activeBadge: activeBadgeByTaskerId.get(row.id) ?? null,
         distanceKm: row.distanceKm === null ? null : Math.round(Number(row.distanceKm) * 10) / 10,
         location: formatLocation({
@@ -337,6 +367,7 @@ export class TaskersRepository {
     const user = await this.prisma.user.findFirst({
       where: { id, roles: { has: UserRole.Tasker }, accountStatus: 'active', deletedAt: null, onboardingStatus: 'approved', taskerProfile: { is: { status: 'active' } } },
       include: {
+        taskerProfile: { select: { trustBadges: true, trustBadgesOverride: true } },
         taskerSubscriptions: { where: { status: 'active' }, select: { planId: true }, take: 1 },
         eliteBadges: {
           where: { revokedAt: null, badge: { isActive: true } },
@@ -401,7 +432,14 @@ export class TaskersRepository {
         icon: entry.service.icon ?? '',
         hourlyRate: Number(entry.hourlyRate),
         yearsOfExperience: entry.yearsOfExperience,
+        description: entry.description ?? '',
       })),
+      tagline: user.tagline ?? '',
+      coverPhoto: user.coverPhoto ?? '',
+      trustBadges: publicTrustBadges(
+        user.taskerProfile?.trustBadges,
+        user.taskerProfile?.trustBadgesOverride,
+      ),
       workImages: user.workImages,
       isElite: user.isElite,
       eliteTier: user.eliteTier

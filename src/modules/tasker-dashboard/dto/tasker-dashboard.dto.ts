@@ -215,6 +215,27 @@ export class UpdateTaskerPersonalProfileDto {
   @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(2048)
   profilePicture?: string;
+
+  @ApiPropertyOptional({ example: 'Reliable electrician, on time and tidy', maxLength: 80 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80)
+  tagline?: string;
+
+  @ApiPropertyOptional({ description: 'Public "About" text written by the Tasker.', maxLength: 1000 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(1000)
+  aboutMe?: string;
+
+  @ApiPropertyOptional({ description: 'Cover photo URL; empty string removes it.' })
+  @IsOptional()
+  @Transform(trim)
+  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/)
+  @MaxLength(1000)
+  coverPhoto?: string;
 }
 
 export class UpdateTaskerBusinessProfileDto {
@@ -292,6 +313,20 @@ export class UpdateTaskerBusinessProfileDto {
   @IsUrl({ protocols: ['https'], require_protocol: true }, { each: true })
   @MaxLength(500, { each: true })
   workImages?: string[];
+
+  @ApiPropertyOptional({ example: 'Reliable electrician, on time and tidy', maxLength: 80 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80)
+  tagline?: string;
+
+  @ApiPropertyOptional({ description: 'Public "About" text written by the Tasker.', maxLength: 1000 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(1000)
+  aboutMe?: string;
 }
 
 export class ActivateTaskerSkillDto {
@@ -325,6 +360,12 @@ export class ActivateTaskerSkillDto {
   @Min(0)
   @Max(100)
   yearsOfExperience?: number;
+
+  @ApiPropertyOptional({ maxLength: 300, description: "The Tasker's own short description of this service." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
 }
 
 export class UpdateTaskerSkillDto {
@@ -352,6 +393,12 @@ export class UpdateTaskerSkillDto {
   @Min(0)
   @Max(100)
   yearsOfExperience?: number;
+
+  @ApiPropertyOptional({ maxLength: 300, description: "The Tasker's own short description of this service." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
 }
 
 export class ListNotificationsQueryDto {

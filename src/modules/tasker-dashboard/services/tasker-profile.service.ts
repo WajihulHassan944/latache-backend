@@ -66,6 +66,9 @@ export class TaskerProfileService {
         ...(dto.phoneNumber !== undefined ? { phoneNumber: dto.phoneNumber } : {}),
         ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
         ...(dto.profilePicture !== undefined ? { profilePicture: dto.profilePicture } : {}),
+        ...(dto.tagline !== undefined ? { tagline: dto.tagline || null } : {}),
+        ...(dto.aboutMe !== undefined ? { aboutMe: dto.aboutMe || null } : {}),
+        ...(dto.coverPhoto !== undefined ? { coverPhoto: dto.coverPhoto || null } : {}),
       },
     });
     return this.personalView(updated);
@@ -105,6 +108,8 @@ export class TaskerProfileService {
           : {}),
         ...(dto.isProfilePublic !== undefined ? { isProfilePublic: dto.isProfilePublic } : {}),
         ...(dto.workImages !== undefined ? { workImages: dto.workImages } : {}),
+        ...(dto.tagline !== undefined ? { tagline: dto.tagline || null } : {}),
+        ...(dto.aboutMe !== undefined ? { aboutMe: dto.aboutMe || null } : {}),
       },
     });
     return this.businessView(updated, await this.listSkills(taskerId, locale));
@@ -132,6 +137,7 @@ export class TaskerProfileService {
         currency,
         nameMap.get(service.id) ?? service.name ?? '',
         byService.get(service.id)?.yearsOfExperience ?? null,
+        byService.get(service.id)?.description ?? null,
       ),
     );
   }
@@ -168,12 +174,14 @@ export class TaskerProfileService {
           serviceId: service.id,
           hourlyRate: canonicalRate.toFixed(6),
           yearsOfExperience: dto.yearsOfExperience ?? null,
+          description: dto.description?.trim() || null,
         },
         update: {
           hourlyRate: canonicalRate.toFixed(6),
           ...(dto.yearsOfExperience !== undefined
             ? { yearsOfExperience: dto.yearsOfExperience }
             : {}),
+          ...(dto.description !== undefined ? { description: dto.description.trim() || null } : {}),
         },
       });
       await this.syncTaskerSkillSnapshot(taskerId, transaction);
@@ -190,6 +198,7 @@ export class TaskerProfileService {
       result.currency,
       serviceName,
       result.selected.yearsOfExperience,
+      result.selected.description,
     );
   }
 
@@ -220,6 +229,7 @@ export class TaskerProfileService {
           ...(dto.yearsOfExperience !== undefined
             ? { yearsOfExperience: dto.yearsOfExperience }
             : {}),
+          ...(dto.description !== undefined ? { description: dto.description.trim() || null } : {}),
         },
       });
       await this.syncTaskerSkillSnapshot(taskerId, transaction);
@@ -235,6 +245,7 @@ export class TaskerProfileService {
       result.currency,
       serviceName,
       result.updated.yearsOfExperience,
+      result.updated.description,
     );
   }
 
@@ -450,6 +461,7 @@ export class TaskerProfileService {
     currency: PlatformCurrencyContext,
     serviceName: string,
     yearsOfExperience: number | null = null,
+    taskerDescription: string | null = null,
   ): TaskerSkillView {
     return {
       serviceId: String(service.id),
@@ -463,6 +475,7 @@ export class TaskerProfileService {
           ? null
           : this.platformSettings.convertUsdAmount(Number(canonicalRate), currency),
       yearsOfExperience,
+      taskerDescription: taskerDescription ?? '',
       rateLimits: {
         minimumHourlyRate: this.platformSettings.convertUsdAmount(
           Number(service.minHourlyRateUsd),
@@ -523,6 +536,9 @@ export class TaskerProfileService {
     phoneNumber: string | null;
     bio: string | null;
     profilePicture: string | null;
+    tagline?: string | null;
+    aboutMe?: string | null;
+    coverPhoto?: string | null;
   }): TaskerPersonalProfileView {
     return {
       firstName: user.firstName ?? '',
@@ -532,6 +548,9 @@ export class TaskerProfileService {
       phoneNumber: user.phoneNumber ?? '',
       bio: user.bio ?? '',
       profilePicture: user.profilePicture ?? '',
+      tagline: user.tagline ?? '',
+      aboutMe: user.aboutMe ?? '',
+      coverPhoto: user.coverPhoto ?? '',
     };
   }
 
@@ -546,6 +565,8 @@ export class TaskerProfileService {
       serviceAreaCity: string | null;
       serviceAreaArea: string | null;
       workImages: string[] | null;
+      tagline?: string | null;
+      aboutMe?: string | null;
     },
     skills: TaskerSkillView[],
   ): TaskerBusinessProfileView {
@@ -562,6 +583,8 @@ export class TaskerProfileService {
       },
       skills,
       workImages: user.workImages ?? [],
+      tagline: user.tagline ?? '',
+      aboutMe: user.aboutMe ?? '',
     };
   }
 

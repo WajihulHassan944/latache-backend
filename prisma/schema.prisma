@@ -82,6 +82,10 @@ model User {
   eliteLastEvaluatedAt         DateTime? @db.Timestamptz(6)
   aboutMe                      String?   @db.Text
   skills                       String[]  @default([]) @db.VarChar(255)
+  /// One-line public headline on the Tasker profile and listing card.
+  tagline                      String?   @db.VarChar(80)
+  /// Cloudinary secure URL of the Tasker's public profile cover photo.
+  coverPhoto                   String?   @db.VarChar(1000)
   stripeCustomerId             String?   @unique(map: "Users_stripeCustomerId_key") @db.VarChar(255)
   defaultStripePaymentMethodId String?   @db.VarChar(255)
   referralCode                 String?   @unique(map: "Users_referralCode_key") @db.VarChar(20)
@@ -275,6 +279,14 @@ model TaskerProfile {
   lastRejectedAt           DateTime? @db.Timestamptz(6)
   lastRejectionReason      String?   @db.VarChar(1000)
   lastRejectionReasonCode  String?   @db.VarChar(64)
+  /// Public trust badges computed from real activity (response time, rating,
+  /// availability). Array of { code, label?, value? }; recalculated monthly.
+  trustBadges              Json?     @db.JsonB
+  /// Admin's manual choice; when set it replaces trustBadges on the public profile.
+  trustBadgesOverride      Json?     @db.JsonB
+  trustBadgesComputedAt    DateTime? @db.Timestamptz(6)
+  /// Median minutes the Tasker took to answer a new booking request (last 90 days).
+  responseTimeMinutes      Int?
   createdAt                DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt                DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
@@ -851,6 +863,8 @@ model UserService {
   serviceId         Int
   hourlyRate        Decimal  @default(0) @db.Decimal(14, 6)
   yearsOfExperience Int?
+  /// The Tasker's own short description of what they do in this service.
+  description       String?  @db.VarChar(300)
   createdAt         DateTime @default(now()) @db.Timestamptz(6)
   updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 

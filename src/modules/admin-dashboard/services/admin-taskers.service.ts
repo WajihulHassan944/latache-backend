@@ -22,6 +22,23 @@ import type {
 import { fullName, money, pagination, percentage } from '../admin-dashboard.utils';
 import { AccountDeletionService } from '../../account-deletion/account-deletion.service';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
+import { TrustBadgesService } from '../../taskers/trust-badges.service';
+import { sanitizeTrustBadges, type TrustBadge } from '../../taskers/trust-badges.util';
+
+/** Plain-language wording for each approval blocker, shown to the admin
+ * instead of the raw check keys (e.g. "signupDepositPaid"). */
+/** Shown to the admin but never block approval (Taskers who signed up in the mobile apps had no photo step). */
+const ADVISORY_CHECKS = new Set(['profilePhotoPresent']);
+
+const APPROVAL_BLOCKER_LABELS: Record<string, string> = {
+  emailVerified: 'their email address is not verified',
+  identityDocumentPresent: 'no identity document has been uploaded',
+  servicesConfigured: 'no service has been selected',
+  availabilityConfigured: 'no availability has been set',
+  serviceAreaConfigured: 'no service area has been set',
+  profilePhotoPresent: 'no profile photo has been uploaded',
+  signupDepositPaid: 'the security deposit has not been paid',
+};
 
 @Injectable()
 export class AdminTaskersService {
@@ -33,6 +50,7 @@ export class AdminTaskersService {
     private readonly accountDeletion: AccountDeletionService,
     private readonly platformSettings: PlatformSettingsService,
     private readonly deposits: TaskerDepositsService,
+    private readonly trustBadges: TrustBadgesService,
   ) {}
 
   permanentlyDelete(actor: User, taskerId: number, reason: string, mode: PermanentDeleteMode = 'safe') {
@@ -297,7 +315,18 @@ export class AdminTaskersService {
         slug: item.service.slug ?? '',
         hourlyRate: money(item.hourlyRate),
         yearsOfExperience: item.yearsOfExperience,
+        description: item.description ?? '',
       })),
+      publicProfile: {
+        profilePicture: tasker.profilePicture ?? '',
+        coverPhoto: tasker.coverPhoto ?? '',
+        tagline: tasker.tagline ?? '',
+        aboutMe: tasker.aboutMe ?? '',
+        bio: tasker.bio ?? '',
+        yearsOfExperience: tasker.yearsOfExperience,
+      },
+      deposit: { paid: (await this.deposits.approvalBlocker(taskerId)) === null },
+      trustBadges: this.trustBadgesView(tasker.taskerProfile),
       availability: tasker.availability.map((slot) => ({
         id: String(slot.id),
         date: slot.date.toISOString().slice(0, 10),
@@ -360,14 +389,20 @@ export class AdminTaskersService {
         tasker._count.availability,
       );
       const blocking = Object.entries(checks)
-        .filter(([, value]) => value === false)
+        .filter(([key, value]) => value === false && !ADVISORY_CHECKS.has(key))
         .map(([key]) => key);
       const depositBlocker = await this.deposits.approvalBlocker(taskerId);
       if (depositBlocker) blocking.push(depositBlocker);
       if (blocking.length > 0) {
-        throw new ConflictException(
-          `Tasker cannot be approved until these checks pass: ${blocking.join(', ')}`,
-        );
+        const reasons = blocking.map((key) => APPROVAL_BLOCKER_LABELS[key] ?? key);
+        throw new ConflictException({
+          message:
+            reasons.length === 1
+              ? `This Tasker can't be approved yet: ${reasons[0]}.`
+              : `This Tasker can't be approved yet: ${reasons.slice(0, -1).join(', ')} and ${reasons[reasons.length - 1]}.`,
+          code: 'TASKER_APPROVAL_BLOCKED',
+          blockers: blocking,
+        });
       }
     } else if (!dto.reasonCode || !dto.reason?.trim()) {
       throw new BadRequestException('reasonCode and reason are required when rejecting a tasker');
@@ -439,6 +474,11 @@ export class AdminTaskersService {
       );
       return { updated, profile };
     });
+
+    if (dto.action === 'approve') {
+      // First badge calculation happens at approval; afterwards the monthly job keeps it fresh.
+      await this.trustBadges.refresh(taskerId).catch(() => undefined);
+    }
 
     return {
       id: String(result.updated.id),
@@ -621,9 +661,61 @@ export class AdminTaskersService {
     };
   }
 
+  private trustBadgesView(
+    profile: {
+      trustBadges: unknown;
+      trustBadgesOverride: unknown;
+      trustBadgesComputedAt: Date | null;
+      responseTimeMinutes: number | null;
+    } | null,
+  ) {
+    return {
+      computed: sanitizeTrustBadges(profile?.trustBadges),
+      override: Array.isArray(profile?.trustBadgesOverride)
+        ? sanitizeTrustBadges(profile?.trustBadgesOverride)
+        : null,
+      computedAt: profile?.trustBadgesComputedAt?.toISOString() ?? null,
+      responseTimeMinutes: profile?.responseTimeMinutes ?? null,
+    };
+  }
+
+  /** Recalculate now (admin "Refresh" button) and return the admin view. */
+  async refreshTrustBadges(taskerId: number) {
+    await this.requireTasker(taskerId);
+    await this.trustBadges.refresh(taskerId);
+    const profile = await this.prisma.taskerProfile.findUnique({ where: { userId: taskerId } });
+    return this.trustBadgesView(profile);
+  }
+
+  /** null clears the override so the computed badges show again. */
+  async setTrustBadgesOverride(actor: User, taskerId: number, override: TrustBadge[] | null) {
+    await this.requireTasker(taskerId);
+    const clean = override === null ? null : sanitizeTrustBadges(override);
+    const profile = await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.taskerProfile.update({
+        where: { userId: taskerId },
+        data: { trustBadgesOverride: clean === null ? Prisma.DbNull : (clean as unknown as Prisma.InputJsonValue) },
+      });
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          targetUserId: taskerId,
+          action: 'tasker_trust_badges_updated',
+          entityType: 'tasker',
+          entityId: taskerId,
+          metadata: { override: clean as unknown as Prisma.InputJsonValue },
+        },
+        transaction,
+      );
+      return updated;
+    });
+    return this.trustBadgesView(profile);
+  }
+
   private verificationChecks(
     tasker: {
       isVerified: boolean;
+      profilePicture?: string | null;
       identityDocument: unknown;
       idType: string | null;
       serviceAreaLat: Prisma.Decimal | null;
@@ -635,6 +727,7 @@ export class AdminTaskersService {
   ) {
     return {
       emailVerified: tasker.isVerified,
+      profilePhotoPresent: Boolean(tasker.profilePicture?.trim()),
       identityDocumentPresent: Boolean(tasker.idType && tasker.identityDocument),
       servicesConfigured: serviceCount > 0,
       availabilityConfigured: availabilityCount > 0,

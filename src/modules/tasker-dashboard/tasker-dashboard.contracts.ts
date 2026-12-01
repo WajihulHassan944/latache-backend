@@ -140,6 +140,8 @@ export interface TaskerSkillView {
   active: boolean;
   hourlyRate: number | null;
   yearsOfExperience: number | null;
+  /** The Tasker's own words about this service (shown on the public profile). */
+  taskerDescription: string;
   rateLimits: { minimumHourlyRate: number; maximumHourlyRate: number };
   currency: string;
   currencySymbol: string;
@@ -153,6 +155,9 @@ export interface TaskerPersonalProfileView {
   phoneNumber: string;
   bio: string;
   profilePicture: string;
+  tagline: string;
+  aboutMe: string;
+  coverPhoto: string;
 }
 
 export interface TaskerAvailabilitySlotView {
@@ -179,6 +184,8 @@ export interface TaskerBusinessProfileView {
   };
   skills: TaskerSkillView[];
   workImages: string[];
+  tagline: string;
+  aboutMe: string;
 }
 
 export interface PayoutCapabilityView {

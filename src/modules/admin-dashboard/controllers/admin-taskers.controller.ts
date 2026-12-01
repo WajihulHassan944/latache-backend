@@ -37,6 +37,7 @@ import {
 import { AdminAnalyticsService } from '../services/admin-analytics.service';
 import { AdminTaskersService } from '../services/admin-taskers.service';
 import { PermanentDeleteDto } from '../../account-deletion/dto/permanent-delete.dto';
+import { AdminTrustBadgesUpdateDto } from '../dto/admin-trust-badges.dto';
 
 @ApiTags('54 Admin - Dashboard Taskers')
 @ApiBearerAuth('bearer')
@@ -153,6 +154,29 @@ export class AdminTaskersController {
     @Body() dto: AdminUserModerationDto,
   ) {
     return this.taskers.moderate(actor, id, dto);
+  }
+
+  @Post(':id/trust-badges/refresh')
+  @Permissions('taskers.manage')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({ summary: "Recalculate a Tasker's trust badges from their activity now" })
+  refreshTrustBadges(@Param('id', ParseIntPipe) id: number) {
+    return this.taskers.refreshTrustBadges(id);
+  }
+
+  @Patch(':id/trust-badges')
+  @Permissions('taskers.manage')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({
+    summary: 'Choose which trust badges customers see for this Tasker',
+    description: 'override replaces the computed badges until it is cleared with null. Audited.',
+  })
+  setTrustBadges(
+    @CurrentUser() actor: User,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AdminTrustBadgesUpdateDto,
+  ) {
+    return this.taskers.setTrustBadgesOverride(actor, id, dto.override ?? null);
   }
 
   @Patch(':id/profile')

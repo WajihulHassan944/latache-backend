@@ -15,6 +15,7 @@ import { GuestModule } from '../../modules/guest/guest.module';
 import { AdminDashboardModule } from '../../modules/admin-dashboard/admin-dashboard.module';
 import { SupportModule } from '../../modules/support/support.module';
 import { AccountingModule } from '../../modules/accounting/accounting.module';
+import { TrustBadgesModule } from '../../modules/taskers/trust-badges.module';
 import { InvoicesModule } from '../../modules/invoices/invoices.module';
 
 @Global()
@@ -36,6 +37,7 @@ import { InvoicesModule } from '../../modules/invoices/invoices.module';
     InvoicesModule,
     AccountingModule,
     SupportModule,
+    TrustBadgesModule,
   ],
   providers: [PerformanceJobsService],
   exports: [PerformanceJobsService],

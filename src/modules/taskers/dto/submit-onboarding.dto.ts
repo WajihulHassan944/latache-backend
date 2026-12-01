@@ -12,6 +12,7 @@ import {
   IsString,
   Max,
   Length,
+  Matches,
   MaxLength,
   Min,
   ValidateNested,
@@ -42,6 +43,20 @@ export class TaskerServiceDto {
   @IsPositive()
   @Max(1_000_000)
   hourlyRate!: number;
+
+  @ApiPropertyOptional({ example: 5, minimum: 0, maximum: 100, description: 'Years of experience in this service. Defaults to the overall yearsOfExperience.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  yearsOfExperience?: number;
+
+  @ApiPropertyOptional({ example: 'Installations, rewiring and repairs for homes and small offices.', maxLength: 300 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
 }
 
 export class AvailabilitySlotDto {
@@ -58,6 +73,18 @@ export class AvailabilitySlotDto {
   endTime!: string;
 }
 
+export enum IdentityFileSide {
+  Front = 'front',
+  Back = 'back',
+  Page = 'page',
+}
+
+export class IdentityFileDto extends FileMetadataDto {
+  @ApiProperty({ enum: IdentityFileSide, example: IdentityFileSide.Front })
+  @IsEnum(IdentityFileSide)
+  side!: IdentityFileSide;
+}
+
 export class IdentityDto {
   @ApiProperty({ enum: IdentityType, example: IdentityType.GovernmentId })
   @IsEnum(IdentityType)
@@ -72,6 +99,44 @@ export class IdentityDto {
   @ValidateNested()
   @Type(() => FileMetadataDto)
   document?: FileMetadataDto;
+
+  @ApiPropertyOptional({
+    type: [IdentityFileDto],
+    description:
+      'All pages of the document. An ID card / passport / residency permit needs a front and a back side; a utility bill takes one or more pages. When sent, it replaces `document`.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => IdentityFileDto)
+  documents?: IdentityFileDto[];
+}
+
+export class PublicProfileDto {
+  @ApiProperty({ description: 'Cloudinary secure URL of the profile photo (folder tasker-profiles). Required.' })
+  @IsString()
+  @Matches(/^https:\/\/res\.cloudinary\.com\//, { message: 'profilePhoto must be an uploaded image URL' })
+  @MaxLength(255)
+  profilePhoto!: string;
+
+  @ApiPropertyOptional({ description: 'Cloudinary secure URL of the optional cover photo.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^https:\/\/res\.cloudinary\.com\//, { message: 'coverPhoto must be an uploaded image URL' })
+  @MaxLength(1000)
+  coverPhoto?: string;
+
+  @ApiProperty({ example: 'Reliable electrician, on time and tidy', minLength: 1, maxLength: 80 })
+  @IsString()
+  @Length(1, 80)
+  tagline!: string;
+
+  @ApiProperty({ example: "I'm an electrician with 5 years of experience...", minLength: 1, maxLength: 1000 })
+  @IsString()
+  @Length(1, 1000)
+  aboutMe!: string;
 }
 
 export class ServiceAreaDto {
@@ -171,4 +236,13 @@ export class SubmitOnboardingDto {
   @ValidateNested()
   @Type(() => ServiceAreaDto)
   serviceArea!: ServiceAreaDto;
+
+  @ApiPropertyOptional({
+    type: PublicProfileDto,
+    description: 'What customers see: photo (required inside this block), cover, tagline and about text.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PublicProfileDto)
+  profile?: PublicProfileDto;
 }
