@@ -21,6 +21,7 @@ import { UploadsService } from '../uploads/uploads.service';
 import { IdentityFileSide, SubmitOnboardingDto } from './dto/submit-onboarding.dto';
 import { IdentityType } from '../../common/enums/identity-type.enum';
 import { TaskersRepository } from './taskers.repository';
+import { AdminAlertsService } from '../admin-alerts/admin-alerts.service';
 
 @Injectable()
 export class TaskersService {
@@ -30,6 +31,7 @@ export class TaskersService {
     private readonly reviews: ReviewsService,
     private readonly platformSettings: PlatformSettingsService,
     private readonly uploads: UploadsService,
+    private readonly alerts: AdminAlertsService,
   ) {}
 
   async submitOnboarding(user: User, dto: SubmitOnboardingDto) {
@@ -51,7 +53,7 @@ export class TaskersService {
     const verifiedDocument = await this.verifyIdentityFiles(user, dto);
 
     const submittedAt = new Date();
-    await this.prisma.$transaction(async (transaction) => {
+    const submission = await this.prisma.$transaction(async (transaction) => {
       const lockedUsers = await transaction.$queryRaw<Array<{ id: number }>>`
         SELECT "id" FROM "Users" WHERE "id" = ${userId} FOR UPDATE
       `;
@@ -237,7 +239,33 @@ export class TaskersService {
           submittedAt,
         },
       });
+
+      return {
+        isResubmission: isResubmissionAfterRejection,
+        reapplyCount: isResubmissionAfterRejection ? (existingProfile.reapplyCount ?? 0) + 1 : 0,
+        // A pending Tasker editing an application that is already in the
+        // queue is not a new arrival; only first submissions and
+        // resubmissions after a rejection raise an alert.
+        isNewArrival: existingProfile?.status !== 'pending_approval' || user.onboardingStatus !== 'pending_review',
+        name: [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email || `Tasker #${userId}`,
+      };
     });
+
+    if (submission.isResubmission || submission.isNewArrival) {
+      await this.alerts.raise({
+        type: submission.isResubmission ? 'tasker.application_resubmitted' : 'tasker.application_submitted',
+        severity: submission.isResubmission ? 'warning' : 'info',
+        title: submission.isResubmission
+          ? `Resubmitted after rejection: ${submission.name}`
+          : `New Tasker application: ${submission.name}`,
+        body: submission.isResubmission
+          ? `This Tasker was rejected and has sent an updated application${submission.reapplyCount > 1 ? ` (resubmission #${submission.reapplyCount})` : ''}. Review it again.`
+          : 'A new Tasker application is waiting for review.',
+        link: `/admin/tasker-management/review/${userId}`,
+        entityType: 'tasker',
+        entityId: userId.toString(),
+      });
+    }
 
     return {
       taskerId: userId.toString(),
