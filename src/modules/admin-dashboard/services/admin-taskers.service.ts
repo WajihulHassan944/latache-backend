@@ -20,6 +20,10 @@ import type {
   TaskerVerificationActionDto,
 } from '../dto';
 import { fullName, money, pagination, percentage } from '../admin-dashboard.utils';
+import { taskerOnboardingProgress } from '../../taskers/onboarding-progress.util';
+
+/** Minimum gap between onboarding reminders to the same Tasker. */
+const ONBOARDING_REMINDER_COOLDOWN_HOURS = 24;
 import { AccountDeletionService } from '../../account-deletion/account-deletion.service';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 import { TrustBadgesService } from '../../taskers/trust-badges.service';
@@ -59,6 +63,172 @@ export class AdminTaskersService {
 
   async list(actor: User, query: ListAdminTaskersDto) {
     return this.listInternal(actor, query, false);
+  }
+
+  /**
+   * Taskers who signed up but never submitted the application, with how far
+   * they got (the wizard reports each step it opens) and reminder history.
+   */
+  async incompleteApplications(query: ListAdminTaskersDto) {
+    const { page, limit, skip } = pagination(query.page, query.limit);
+    const search = query.search?.trim();
+    const where: Prisma.UserWhereInput = {
+      roles: { has: UserRole.Tasker },
+      deletedAt: null,
+      onboardingStatus: 'pending_tasker_verification',
+      ...(search
+        ? {
+            OR: [
+              { firstName: { contains: search, mode: 'insensitive' } },
+              { lastName: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+              { phoneNumber: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const [rows, totalItems] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        orderBy: [{ onboardingStepAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          phoneCountryCode: true,
+          phoneNumber: true,
+          profilePicture: true,
+          isVerified: true,
+          createdAt: true,
+          onboardingStep: true,
+          onboardingStepAt: true,
+          onboardingReminderAt: true,
+          onboardingReminderCount: true,
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return {
+      cooldownHours: ONBOARDING_REMINDER_COOLDOWN_HOURS,
+      items: rows.map((row) => this.incompleteRow(row)),
+      pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) },
+    };
+  }
+
+  /** In-app notification + email listing the steps left, with a link to the next one. */
+  async sendOnboardingReminder(actor: User, taskerId: number) {
+    const tasker = await this.prisma.user.findFirst({
+      where: { id: taskerId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phoneCountryCode: true,
+        phoneNumber: true,
+        profilePicture: true,
+        isVerified: true,
+        createdAt: true,
+        onboardingStatus: true,
+        onboardingStep: true,
+        onboardingStepAt: true,
+        onboardingReminderAt: true,
+        onboardingReminderCount: true,
+      },
+    });
+    if (!tasker) throw new NotFoundException('Tasker not found');
+    if (tasker.onboardingStatus !== 'pending_tasker_verification') {
+      throw new ConflictException('This Tasker has already submitted their application.');
+    }
+    const nextAllowed = tasker.onboardingReminderAt
+      ? new Date(tasker.onboardingReminderAt.getTime() + ONBOARDING_REMINDER_COOLDOWN_HOURS * 3_600_000)
+      : null;
+    if (nextAllowed && nextAllowed > new Date()) {
+      throw new ConflictException(
+        `A reminder was already sent recently. You can send another after ${nextAllowed.toISOString()}.`,
+      );
+    }
+    const progress = taskerOnboardingProgress(tasker);
+    const sentAt = new Date();
+    const updated = await this.prisma.$transaction(async (transaction) => {
+      // Re-check inside the transaction so two admins clicking at once send one reminder.
+      const claimed = await transaction.user.updateMany({
+        where: {
+          id: tasker.id,
+          OR: [
+            { onboardingReminderAt: null },
+            { onboardingReminderAt: { lte: new Date(sentAt.getTime() - ONBOARDING_REMINDER_COOLDOWN_HOURS * 3_600_000) } },
+          ],
+        },
+        data: { onboardingReminderAt: sentAt, onboardingReminderCount: { increment: 1 } },
+      });
+      if (!claimed.count) throw new ConflictException('A reminder was just sent by another admin.');
+      await this.notifications.create(
+        tasker.id,
+        {
+          category: 'system',
+          type: 'tasker_onboarding_reminder',
+          title: 'Finish your Tasker application',
+          body: `You're ${progress.completed} of ${progress.total} steps in. Pick up where you left off: ${progress.nextStepLabel} is next.`,
+          entityType: 'tasker_onboarding',
+          entityId: String(tasker.id),
+          metadata: { completed: progress.completed, total: progress.total, nextStep: progress.nextStep },
+        },
+        transaction,
+      );
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          targetUserId: tasker.id,
+          action: 'tasker_onboarding_reminder_sent',
+          entityType: 'tasker',
+          entityId: tasker.id,
+          metadata: { completed: progress.completed, total: progress.total, nextStep: progress.nextStep },
+        },
+        transaction,
+      );
+      return { ...tasker, onboardingReminderAt: sentAt, onboardingReminderCount: tasker.onboardingReminderCount + 1 };
+    });
+    return this.incompleteRow(updated);
+  }
+
+  private incompleteRow(row: {
+    id: number;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+    phoneCountryCode: string | null;
+    phoneNumber: string | null;
+    profilePicture: string | null;
+    isVerified: boolean;
+    createdAt: Date;
+    onboardingStep: string | null;
+    onboardingStepAt: Date | null;
+    onboardingReminderAt: Date | null;
+    onboardingReminderCount: number;
+  }) {
+    const nextReminderAt = row.onboardingReminderAt
+      ? new Date(row.onboardingReminderAt.getTime() + ONBOARDING_REMINDER_COOLDOWN_HOURS * 3_600_000)
+      : null;
+    return {
+      id: String(row.id),
+      name: fullName(row.firstName, row.lastName),
+      email: row.email,
+      phone: `${row.phoneCountryCode ?? ''}${row.phoneNumber ?? ''}`,
+      profilePicture: row.profilePicture ?? '',
+      emailVerified: row.isVerified,
+      joinedAt: row.createdAt.toISOString(),
+      lastActivityAt: (row.onboardingStepAt ?? row.createdAt).toISOString(),
+      progress: taskerOnboardingProgress(row),
+      reminder: {
+        lastSentAt: row.onboardingReminderAt?.toISOString() ?? null,
+        count: row.onboardingReminderCount,
+        nextAllowedAt: nextReminderAt && nextReminderAt > new Date() ? nextReminderAt.toISOString() : null,
+      },
+    };
   }
 
   async pendingVerification(actor: User, query: ListAdminTaskersDto) {
@@ -254,7 +424,7 @@ export class AdminTaskersService {
   /** Counts behind the Tasker Management filter cards. */
   private async statusCounts() {
     const base: Prisma.UserWhereInput = { roles: { has: UserRole.Tasker }, deletedAt: null };
-    const [awaitingReview, active, depositUnpaid, suspended, banned, rejected] = await Promise.all([
+    const [awaitingReview, active, depositUnpaid, suspended, banned, rejected, incomplete] = await Promise.all([
       this.prisma.user.count({
         where: { ...base, taskerProfile: { is: { status: 'pending_approval' } }, onboardingStatus: { in: ['submitted', 'pending_review'] } },
       }),
@@ -263,8 +433,9 @@ export class AdminTaskersService {
       this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'suspended' } } } }),
       this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'deactivated' } } } }),
       this.prisma.user.count({ where: { ...base, onboardingStatus: 'rejected' } }),
+      this.prisma.user.count({ where: { ...base, onboardingStatus: 'pending_tasker_verification' } }),
     ]);
-    return { awaitingReview, active, depositUnpaid, suspended, banned, rejected };
+    return { awaitingReview, active, depositUnpaid, suspended, banned, rejected, incomplete };
   }
 
   private async completionRatesFor(ids: number[]): Promise<Map<number, number>> {

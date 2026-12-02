@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -33,6 +34,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { GuestAwareRequest } from '../guest/guest-request';
 import { GuestOrIdentityGuard } from '../guest/guards/guest-or-identity.guard';
 import { resolveSavedLocation } from './discovery-location.util';
+import { OnboardingProgressDto } from './dto/onboarding-progress.dto';
 import { ListTaskersQueryDto } from './dto/list-taskers-query.dto';
 import { PublicTaskerReviewsQueryDto } from './dto/public-tasker-reviews-query.dto';
 import { SubmitOnboardingDto } from './dto/submit-onboarding.dto';
@@ -70,6 +72,20 @@ export class TaskersController {
   })
   myApplication(@CurrentUser() user: User) {
     return this.taskers.myApplication(user.id);
+  }
+
+  @Put('onboarding/progress')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Record the sign-up wizard step the Tasker reached',
+    description:
+      'Fire-and-forget from the wizard. Only moves forward and only while the application is not yet submitted, so admins can see who stalled and remind them.',
+  })
+  recordOnboardingProgress(@CurrentUser() user: User, @Body() dto: OnboardingProgressDto) {
+    return this.taskers.recordOnboardingProgress(user, dto.step);
   }
 
   @Post('onboarding')

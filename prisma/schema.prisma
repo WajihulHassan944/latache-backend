@@ -68,6 +68,11 @@ model User {
   serviceAreaCity              String?   @db.VarChar(255)
   serviceAreaArea              String?   @db.VarChar(255)
   onboardingStatus             String?   @db.VarChar(255)
+  /// Furthest sign-up wizard step reached (see taskers/onboarding-progress.util.ts).
+  onboardingStep               String?   @db.VarChar(32)
+  onboardingStepAt             DateTime? @db.Timestamptz(6)
+  onboardingReminderAt         DateTime? @db.Timestamptz(6)
+  onboardingReminderCount      Int       @default(0)
   submittedAt                  DateTime? @db.Timestamptz(6)
   rating                       Decimal   @default(0) @db.Decimal(2, 1)
   reviewsCount                 Int       @default(0)

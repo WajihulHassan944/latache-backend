@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { onboardingLocale, onboardingStepPath, taskerOnboardingProgress } from '../taskers/onboarding-progress.util';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { normalizePagination } from '../../common/utils/pagination.util';
 import { PrismaService } from '../../database/prisma.service';
@@ -28,6 +29,7 @@ const VISIBLE_IN_LIST: Prisma.TaskNotificationWhereInput = {
 };
 
 const EMAIL_NOTIFIED_TYPES = new Set<string>([
+  'tasker_onboarding_reminder',
   'tasker_application_approved',
   'tasker_application_rejected',
   'booking_cancel_confirmed',
@@ -188,6 +190,35 @@ export class NotificationsService {
    * on its own instead of "open the app". Best effort: any failure just sends
    * the plain email.
    */
+  /** Steps still left, computed at send time, plus a link to the next one. */
+  private async onboardingEmailContext(
+    userId: number,
+    locale: string | undefined,
+  ): Promise<{ details?: Array<{ label: string; value: string }>; actionUrl?: string }> {
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { isVerified: true, onboardingStep: true },
+      });
+      if (!user) return {};
+      const l = onboardingLocale(locale);
+      const progress = taskerOnboardingProgress(user, l);
+      const heading = { en: 'Progress', fr: 'Progression', es: 'Progreso', ar: 'التقدم', ary: 'فين وصلتي' }[l];
+      const left = { en: 'Still to do', fr: 'Reste à faire', es: 'Pendiente', ar: 'المتبقي', ary: 'باقي' }[l];
+      const base = (process.env.WEB_APP_URL ?? 'https://xn--latche-yta.com').replace(/\/+$/, '');
+      return {
+        details: [
+          { label: heading, value: `${progress.completed} / ${progress.total} (${progress.percent}%)` },
+          ...progress.remaining.map((step, index) => ({ label: index === 0 ? left : '', value: `${index + 1}. ${step.label}` })),
+        ],
+        actionUrl: `${base}/${l}/${onboardingStepPath(progress.nextStep)}`,
+      };
+    } catch (error) {
+      this.logger.warn(`Could not build onboarding email context: ${error instanceof Error ? error.message : String(error)}`);
+      return {};
+    }
+  }
+
   private async bookingEmailContext(
     recipientId: number,
     notification: { entityType: string | null; entityId: string | null },
@@ -306,7 +337,10 @@ export class NotificationsService {
         const rendered = this.templates.render(row.notification.templateKey, this.locales.resolve({
           preferredLanguage: row.user.preferredLanguage,
         }).locale, row.notification);
-        const context = await this.bookingEmailContext(row.userId, row.notification, locale);
+        const context =
+          row.notification.entityType === 'tasker_onboarding'
+            ? await this.onboardingEmailContext(row.userId, locale)
+            : await this.bookingEmailContext(row.userId, row.notification, locale);
         await this.mail.sendBookingLifecycleEmail({
           to: row.user.email,
           name: [row.user.firstName, row.user.lastName].filter(Boolean).join(' '),

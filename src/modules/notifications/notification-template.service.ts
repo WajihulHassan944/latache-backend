@@ -51,6 +51,10 @@ const ARABIC_TEMPLATES: Record<string, LocalizedTemplate> = {
   },
   booking_message: { title: 'رسالة جديدة', body: 'لديك رسالة جديدة بخصوص الحجز.' },
   booking_customer_reminder: { title: 'تذكير من العميل', body: 'أرسل العميل تذكيراً بخصوص مهمة قادمة.' },
+  tasker_onboarding_reminder: {
+    title: 'أكمل طلب الانضمام كمنفذ',
+    body: 'طلبك في Latache لم يكتمل بعد. تابع من حيث توقفت، الخطوات المتبقية في رسالتنا.',
+  },
   tasker_application_approved: {
     title: 'تمت الموافقة على طلب الانضمام',
     body: 'تمت الموافقة على ملفك كمنفذ في Latache وأصبح نشطاً الآن.',
@@ -329,6 +333,10 @@ const DARIJA_TEMPLATES: Record<string, LocalizedTemplate> = {
   },
   booking_message: { title: 'ميساج جديد', body: 'عندك ميساج جديد على الحجز.' },
   booking_customer_reminder: { title: 'تذكير من الزبون', body: 'الزبون صيفط تذكير على خدمة جاية.' },
+  tasker_onboarding_reminder: {
+    title: 'كمل الطلب ديالك',
+    body: 'الطلب ديالك ف Latache مازال ما تكملش. كمل من فين حبستي، الخطوات اللي باقيين فالإيميل.',
+  },
   tasker_application_approved: {
     title: 'تقبل طلب الانضمام',
     body: 'تقبل الملف ديالك كمهني ف Latache وولا نشيط دابا.',
@@ -604,6 +612,10 @@ const FRENCH_TEMPLATES: Record<string, LocalizedTemplate> = {
   },
   booking_message: { title: 'Nouveau message', body: 'Vous avez un nouveau message concernant la réservation.' },
   booking_customer_reminder: { title: 'Rappel du client', body: 'Le client a envoyé un rappel concernant une tâche à venir.' },
+  tasker_onboarding_reminder: {
+    title: 'Terminez votre candidature de Tasker',
+    body: "Votre candidature Latache n'est pas encore terminée. Reprenez là où vous vous êtes arrêté : les étapes restantes sont dans notre e-mail.",
+  },
   tasker_application_approved: {
     title: 'Candidature approuvée',
     body: 'Votre profil de Tasker chez Latache a été approuvé et est maintenant actif.',
@@ -881,6 +893,10 @@ const SPANISH_TEMPLATES: Record<string, LocalizedTemplate> = {
   },
   booking_message: { title: 'Nuevo mensaje', body: 'Tienes un nuevo mensaje sobre la reserva.' },
   booking_customer_reminder: { title: 'Recordatorio del cliente', body: 'El cliente envió un recordatorio sobre una tarea próxima.' },
+  tasker_onboarding_reminder: {
+    title: 'Completa tu solicitud de Tasker',
+    body: 'Tu solicitud en Latache aún no está completa. Continúa donde lo dejaste: los pasos pendientes están en nuestro correo.',
+  },
   tasker_application_approved: {
     title: 'Solicitud aprobada',
     body: 'Tu perfil de Tasker en Latache fue aprobado y ya está activo.',

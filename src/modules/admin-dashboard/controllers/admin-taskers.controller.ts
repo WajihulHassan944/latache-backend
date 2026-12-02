@@ -102,6 +102,28 @@ export class AdminTaskersController {
     return this.taskers.pendingVerification(actor, query);
   }
 
+  @Get('incomplete-applications')
+  @Permissions('taskers.read')
+  @ApiOperation({
+    summary: 'Taskers who started but never submitted their application',
+    description: 'Each row has the furthest wizard step reached, steps left, last activity and reminder history.',
+  })
+  incompleteApplications(@Query() query: ListAdminTaskersDto) {
+    return this.taskers.incompleteApplications(query);
+  }
+
+  @Post(':id/onboarding-reminder')
+  @Permissions('taskers.manage')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({
+    summary: 'Remind a Tasker to finish their application',
+    description:
+      'Sends an in-app notification and an email listing the remaining steps with a link to the next one. One reminder per Tasker every 24 hours (409 otherwise). Audit logged.',
+  })
+  sendOnboardingReminder(@CurrentUser() actor: User, @Param('id', ParseIntPipe) id: number) {
+    return this.taskers.sendOnboardingReminder(actor, id);
+  }
+
   @Get('performance')
   @Permissions('analytics.read')
   @ApiOperation({ summary: 'Tasker performance monitoring' })

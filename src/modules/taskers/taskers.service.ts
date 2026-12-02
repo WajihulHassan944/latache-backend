@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { TASKER_ONBOARDING_STEPS, type TaskerOnboardingStep } from './onboarding-progress.util';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { hasUserRole } from '../../common/utils/user-role.util';
 import { dateOnlyFromDate, dateOnlyToDate, todayDateOnly, zonedNow } from '../../common/utils/date.util';
@@ -325,6 +326,22 @@ export class TaskersService {
    * draft, so a rejected (or pending) Tasker can reopen the wizard with every
    * answer filled in and change only what the admin asked for.
    */
+  async recordOnboardingProgress(user: User, step: TaskerOnboardingStep): Promise<void> {
+    if (!hasUserRole(user, UserRole.Tasker)) return;
+    const row = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { onboardingStatus: true, onboardingStep: true },
+    });
+    if (row?.onboardingStatus !== 'pending_tasker_verification') return;
+    const current = TASKER_ONBOARDING_STEPS.indexOf(row.onboardingStep as TaskerOnboardingStep);
+    const next = TASKER_ONBOARDING_STEPS.indexOf(step);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      // Going back a step still counts as activity, but never lowers progress.
+      data: next > current ? { onboardingStep: step, onboardingStepAt: new Date() } : { onboardingStepAt: new Date() },
+    });
+  }
+
   async myApplication(userId: number) {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, roles: { has: UserRole.Tasker }, deletedAt: null },
