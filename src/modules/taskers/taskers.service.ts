@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { hasUserRole } from '../../common/utils/user-role.util';
-import { dateOnlyFromDate, dateOnlyToDate, todayDateOnly } from '../../common/utils/date.util';
+import { dateOnlyFromDate, dateOnlyToDate, todayDateOnly, zonedNow } from '../../common/utils/date.util';
 import { validateAvailabilitySlots } from '../../common/utils/availability.util';
 import { parseTimeToMinutes, rangesOverlap } from '../../common/utils/time.util';
 import { PrismaService } from '../../database/prisma.service';
@@ -290,6 +290,92 @@ export class TaskersService {
     const order = { front: 0, back: 1, page: 2 } as const;
     verified.sort((left, right) => order[left.side] - order[right.side]);
     return { ...verified[0], files: verified };
+  }
+
+  /**
+   * The Tasker's own submitted application, shaped like the web onboarding
+   * draft, so a rejected (or pending) Tasker can reopen the wizard with every
+   * answer filled in and change only what the admin asked for.
+   */
+  async myApplication(userId: number) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      include: {
+        taskerProfile: { select: { status: true, statusReason: true, statusReasonCode: true } },
+        userServices: { include: { service: { select: { slug: true } } } },
+      },
+    });
+    if (!user) throw new NotFoundException('Tasker not found');
+    const today = zonedNow().date;
+    const [availability, currency] = await Promise.all([
+      this.prisma.userAvailability.findMany({
+        where: { userId, isBooked: false, isCustom: false, date: { gte: dateOnlyToDate(today) } },
+        orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+        select: { date: true, startTime: true, endTime: true },
+      }),
+      this.platformSettings.currencyContext(),
+    ]);
+    type StoredFile = {
+      publicId?: string;
+      secureUrl?: string;
+      resourceType?: string;
+      mimeType?: string;
+      originalFileName?: string;
+      bytes?: number;
+      side?: string;
+    };
+    const stored = (user.identityDocument ?? null) as (StoredFile & { files?: StoredFile[] }) | null;
+    const storedFiles = stored?.files?.length ? stored.files : stored?.publicId ? [{ ...stored, side: 'front' }] : [];
+    const isRejected = user.onboardingStatus === 'rejected';
+    return {
+      onboardingStatus: user.onboardingStatus,
+      rejectionReason: isRejected ? (user.taskerProfile?.statusReason ?? null) : null,
+      rejectionReasonCode: isRejected ? (user.taskerProfile?.statusReasonCode ?? null) : null,
+      yearsOfExperience: user.yearsOfExperience,
+      bio: user.bio ?? '',
+      aboutMe: user.aboutMe ?? '',
+      tagline: user.tagline ?? '',
+      profilePhoto: user.profilePicture ?? null,
+      coverPhoto: user.coverPhoto ?? null,
+      services: user.userServices
+        .filter((row) => row.service.slug)
+        .map((row) => ({
+          slug: row.service.slug as string,
+          hourlyRate: this.platformSettings.convertUsdAmount(Number(row.hourlyRate), currency),
+          yearsOfExperience: row.yearsOfExperience,
+          description: row.description ?? '',
+        })),
+      serviceArea:
+        user.serviceAreaLat !== null && user.serviceAreaLng !== null
+          ? {
+              label: user.serviceAreaLabel ?? '',
+              lat: Number(user.serviceAreaLat),
+              lng: Number(user.serviceAreaLng),
+              radiusKm: Number(user.serviceAreaRadiusKm ?? 20),
+              city: user.serviceAreaCity ?? undefined,
+              area: user.serviceAreaArea ?? undefined,
+            }
+          : null,
+      availability: availability.map((slot) => ({
+        date: dateOnlyFromDate(slot.date),
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+      })),
+      identity: {
+        idType: user.idType,
+        files: storedFiles
+          .filter((file) => file.publicId && file.secureUrl)
+          .map((file) => ({
+            side: file.side ?? 'front',
+            publicId: file.publicId as string,
+            secureUrl: file.secureUrl as string,
+            name: file.originalFileName ?? 'document',
+            size: file.bytes ?? 0,
+            type: file.mimeType ?? 'image/jpeg',
+            resourceType: file.resourceType ?? null,
+          })),
+      },
+    };
   }
 
   async list(

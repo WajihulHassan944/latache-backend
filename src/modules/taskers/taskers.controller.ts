@@ -60,6 +60,18 @@ export class TaskersController {
     private readonly addresses: AddressesService,
   ) {}
 
+  @Get('onboarding/me')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: "The signed-in Tasker's own submitted application",
+    description:
+      'Shaped like the onboarding wizard draft (services with rates in the platform currency, availability from today, service area, public profile, identity files) plus the rejection reason when rejected, so the wizard can reopen pre-filled. Reachable while pending or rejected.',
+  })
+  myApplication(@CurrentUser() user: User) {
+    return this.taskers.myApplication(user.id);
+  }
+
   @Post('onboarding')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
