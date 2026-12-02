@@ -44,8 +44,15 @@ export class AdminProfile360Service {
     }
     const canReadChats = this.can(actor, 'conversations.read');
 
+    // A sign-up only gets its role once the email is verified, so an account
+    // stuck before verification (e.g. a mistyped address) has no roles yet.
+    // Admins still need to see it, so the customer view also opens those.
     const user = await this.prisma.user.findFirst({
-      where: { id: userId, roles: { has: role }, deletedAt: null },
+      where: {
+        id: userId,
+        deletedAt: null,
+        OR: [{ roles: { has: role } }, ...(role === 'customer' ? [{ roles: { isEmpty: true } }] : [])],
+      },
       include: { customerProfile: true, taskerProfile: true },
     });
     if (!user) throw new NotFoundException(`${role === 'tasker' ? 'Tasker' : 'Customer'} not found`);

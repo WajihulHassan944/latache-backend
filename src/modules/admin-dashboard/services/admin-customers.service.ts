@@ -126,10 +126,15 @@ export class AdminCustomersService {
             };
           })()
         : null;
+    // "Pending" also lists sign-ups that never verified their email: they get
+    // no role and no customer profile until verification (e.g. a mistyped
+    // address), so the usual customer conditions would hide them.
+    const pendingSignups = query.status === 'pending_verification';
     const where: Prisma.UserWhereInput = {
-      roles: { has: UserRole.Customer },
+      ...(pendingSignups
+        ? { OR: [{ roles: { has: UserRole.Customer } }, { roles: { isEmpty: true } }] }
+        : { roles: { has: UserRole.Customer }, customerProfile: { isNot: null } }),
       deletedAt: null,
-      customerProfile: { isNot: null },
       ...(phoneIds ? { id: { in: phoneIds.map((row) => row.id) } } : {}),
       ...(ipUserIds ? { id: { in: ipUserIds } } : {}),
       ...(nearBox
@@ -324,11 +329,18 @@ export class AdminCustomersService {
     const { page, limit, skip, search, phoneIds, ipUserIds, nearBox, fromDate, toExclusive, location, currencyCode } =
       ctx;
 
-    const conditions: Prisma.Sql[] = [
-      Prisma.sql`${UserRole.Customer} = ANY(u."roles")`,
-      Prisma.sql`u."deletedAt" IS NULL`,
-      Prisma.sql`EXISTS (SELECT 1 FROM "CustomerProfiles" rcp WHERE rcp."userId" = u."id")`,
-    ];
+    // See list(): "Pending" also includes role-less, unverified sign-ups.
+    const conditions: Prisma.Sql[] =
+      query.status === 'pending_verification'
+        ? [
+            Prisma.sql`(${UserRole.Customer} = ANY(u."roles") OR cardinality(u."roles") = 0)`,
+            Prisma.sql`u."deletedAt" IS NULL`,
+          ]
+        : [
+            Prisma.sql`${UserRole.Customer} = ANY(u."roles")`,
+            Prisma.sql`u."deletedAt" IS NULL`,
+            Prisma.sql`EXISTS (SELECT 1 FROM "CustomerProfiles" rcp WHERE rcp."userId" = u."id")`,
+          ];
     if (phoneIds) {
       const ids = phoneIds.map((row) => row.id);
       conditions.push(ids.length ? Prisma.sql`u."id" IN (${Prisma.join(ids)})` : Prisma.sql`false`);
@@ -809,7 +821,7 @@ export class AdminCustomersService {
         }),
         this.prisma.user.count({
           where: {
-            roles: { has: UserRole.Customer },
+            OR: [{ roles: { has: UserRole.Customer } }, { roles: { isEmpty: true } }],
             deletedAt: null,
             isVerified: false,
             accountStatus: AccountStatus.PendingVerification,

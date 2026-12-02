@@ -45,8 +45,18 @@ export class AccountDeletionService {
         message: 'Administrators cannot permanently delete their own account.',
       });
     }
+    // An abandoned sign-up (email never verified) has no role yet; admins
+    // clear those from the customer list, so the customer path accepts them.
+    const allowRoleless = expectedRole === UserRole.Customer;
     const user = await this.prisma.user.findFirst({
-      where: { id: userId, roles: { has: expectedRole }, deletedAt: null },
+      where: {
+        id: userId,
+        deletedAt: null,
+        OR: [
+          { roles: { has: expectedRole } },
+          ...(allowRoleless ? [{ roles: { isEmpty: true }, isVerified: false }] : []),
+        ],
+      },
       include: {
         supportTickets: {
           select: {
@@ -96,7 +106,9 @@ export class AccountDeletionService {
       const locked = await tx.$queryRaw<Array<{ id: number; role: string; roles: string[] }>>(Prisma.sql`
         SELECT "id", "role", "roles" FROM "Users" WHERE "id" = ${userId} FOR UPDATE
       `);
-      if (!locked[0]?.roles?.includes(expectedRole)) {
+      const lockedRoles = locked[0]?.roles;
+      const roleless = allowRoleless && Array.isArray(lockedRoles) && lockedRoles.length === 0;
+      if (!lockedRoles?.includes(expectedRole) && !roleless) {
         throw new NotFoundException(`${this.roleLabel(expectedRole)} not found`);
       }
       let purged: PurgeSummary | null = null;
