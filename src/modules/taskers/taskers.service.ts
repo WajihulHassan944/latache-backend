@@ -327,12 +327,17 @@ export class TaskersService {
    * answer filled in and change only what the admin asked for.
    */
   async recordOnboardingProgress(user: User, step: TaskerOnboardingStep): Promise<void> {
-    if (!hasUserRole(user, UserRole.Tasker)) return;
+    // Only while the application is unsubmitted: verified sign-ups have the
+    // tasker role and a null onboardingStatus until they submit.
     const row = await this.prisma.user.findUnique({
       where: { id: user.id },
-      select: { onboardingStatus: true, onboardingStep: true },
+      select: { onboardingStatus: true, onboardingStep: true, roles: true, taskerProfile: { select: { status: true } } },
     });
-    if (row?.onboardingStatus !== 'pending_tasker_verification') return;
+    if (!row || (row.taskerProfile && row.taskerProfile.status !== 'pending_approval')) return;
+    const unfinished =
+      row.onboardingStatus === 'pending_tasker_verification' ||
+      (row.onboardingStatus === null && row.roles.includes(UserRole.Tasker));
+    if (!unfinished) return;
     const current = TASKER_ONBOARDING_STEPS.indexOf(row.onboardingStep as TaskerOnboardingStep);
     const next = TASKER_ONBOARDING_STEPS.indexOf(step);
     await this.prisma.user.update({

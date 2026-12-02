@@ -99,7 +99,8 @@ export function taskerOnboardingProgress(
 ): TaskerOnboardingProgress {
   const total = TASKER_ONBOARDING_STEPS.length;
   const reached = TASKER_ONBOARDING_STEPS.indexOf(input.onboardingStep as TaskerOnboardingStep);
-  const completed = !input.isVerified ? 0 : Math.max(1, reached);
+  // The wizard is only reachable after verifying, so a reported step implies it.
+  const completed = reached > 0 ? reached : input.isVerified ? 1 : 0;
   const remainingSteps = TASKER_ONBOARDING_STEPS.slice(completed);
   return {
     completed,

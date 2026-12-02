@@ -24,6 +24,25 @@ import { taskerOnboardingProgress } from '../../taskers/onboarding-progress.util
 
 /** Minimum gap between onboarding reminders to the same Tasker. */
 const ONBOARDING_REMINDER_COOLDOWN_HOURS = 24;
+
+/**
+ * Tasker sign-ups that never submitted: still unverified
+ * ('pending_tasker_verification', no roles yet), or verified (tasker role,
+ * onboardingStatus cleared to null). Submitting sets 'pending_review', then
+ * review sets 'approved'/'rejected', so null means "not submitted yet".
+ */
+const UNFINISHED_TASKER_WHERE: Prisma.UserWhereInput = {
+  deletedAt: null,
+  OR: [
+    { onboardingStatus: 'pending_tasker_verification' },
+    {
+      roles: { has: UserRole.Tasker },
+      onboardingStatus: null,
+      // Legacy/seeded Taskers can have a null status but a live profile.
+      OR: [{ taskerProfile: { is: null } }, { taskerProfile: { is: { status: 'pending_approval' } } }],
+    },
+  ],
+};
 import { AccountDeletionService } from '../../account-deletion/account-deletion.service';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 import { TrustBadgesService } from '../../taskers/trust-badges.service';
@@ -73,9 +92,7 @@ export class AdminTaskersService {
     const { page, limit, skip } = pagination(query.page, query.limit);
     const search = query.search?.trim();
     const where: Prisma.UserWhereInput = {
-      roles: { has: UserRole.Tasker },
-      deletedAt: null,
-      onboardingStatus: 'pending_tasker_verification',
+      AND: [UNFINISHED_TASKER_WHERE],
       ...(search
         ? {
             OR: [
@@ -121,7 +138,7 @@ export class AdminTaskersService {
   /** In-app notification + email listing the steps left, with a link to the next one. */
   async sendOnboardingReminder(actor: User, taskerId: number) {
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
       select: {
         id: true,
         firstName: true,
@@ -139,9 +156,8 @@ export class AdminTaskersService {
         onboardingReminderCount: true,
       },
     });
-    if (!tasker) throw new NotFoundException('Tasker not found');
-    if (tasker.onboardingStatus !== 'pending_tasker_verification') {
-      throw new ConflictException('This Tasker has already submitted their application.');
+    if (!tasker) {
+      throw new NotFoundException('No unfinished Tasker application found (it may already have been submitted).');
     }
     const nextAllowed = tasker.onboardingReminderAt
       ? new Date(tasker.onboardingReminderAt.getTime() + ONBOARDING_REMINDER_COOLDOWN_HOURS * 3_600_000)
@@ -433,7 +449,7 @@ export class AdminTaskersService {
       this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'suspended' } } } }),
       this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'deactivated' } } } }),
       this.prisma.user.count({ where: { ...base, onboardingStatus: 'rejected' } }),
-      this.prisma.user.count({ where: { ...base, onboardingStatus: 'pending_tasker_verification' } }),
+      this.prisma.user.count({ where: UNFINISHED_TASKER_WHERE }),
     ]);
     return { awaitingReview, active, depositUnpaid, suspended, banned, rejected, incomplete };
   }
@@ -462,7 +478,7 @@ export class AdminTaskersService {
 
   async details(taskerId: number) {
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
       include: {
         taskerProfile: true,
         userServices: { include: { service: true }, orderBy: { createdAt: 'asc' } },
@@ -572,7 +588,7 @@ export class AdminTaskersService {
 
   async verify(actor: User, taskerId: number, dto: TaskerVerificationActionDto) {
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
       include: {
         taskerProfile: true,
         _count: { select: { userServices: true, availability: true } },
@@ -804,7 +820,7 @@ export class AdminTaskersService {
     }
 
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, roles: { has: UserRole.Tasker }, deletedAt: null },
+      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
     });
     if (!tasker) throw new NotFoundException('Tasker not found');
 
