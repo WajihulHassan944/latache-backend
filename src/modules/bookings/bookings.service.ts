@@ -124,6 +124,14 @@ const BOOKING_INCLUDE = {
     take: 1,
     select: { id: true, requestedByRole: true, minutes: true, note: true, status: true, createdAt: true },
   },
+  // The open dispute, if any, so the apps can offer "View dispute" instead of
+  // a second "File a dispute" (only one active dispute per booking).
+  complaints: {
+    where: { status: { in: [...ACTIVE_COMPLAINT_STATUSES] as string[] } },
+    orderBy: { createdAt: 'asc' },
+    take: 1,
+    select: { id: true, status: true },
+  },
   _count: { select: { messages: true, complaints: true, reviews: true } },
 } as const;
 
@@ -526,6 +534,7 @@ export class BookingsService {
     const pendingMinutes = rows.some((row) => row.status === 'pending')
       ? (await this.platformSettings.bookingPendingExpiryPolicy()).pendingMinutes
       : 0;
+    const disputePolicy = await this.disputes.policy();
     return {
       bucket,
       page,
@@ -535,6 +544,7 @@ export class BookingsService {
       items: rows.map((row) => ({
         ...this.serialize(row, user.id, nameMap.get(row.service.id) ?? row.service.name ?? ''),
         reviewedByMe: reviewed.has(row.id),
+        disputeFiling: this.disputeFilingState(row, disputePolicy.filingWindowHours),
         requestedAt: row.createdAt.toISOString(),
         respondBy:
           row.status === 'pending'
@@ -551,7 +561,48 @@ export class BookingsService {
       booking.service.id,
       locale,
     );
-    return this.serialize(booking, user.id, serviceName);
+    const disputePolicy = await this.disputes.policy();
+    return {
+      ...this.serialize(booking, user.id, serviceName),
+      disputeFiling: this.disputeFilingState(booking, disputePolicy.filingWindowHours),
+    };
+  }
+
+  /**
+   * Whether the viewer can open a dispute on this booking right now, mirroring
+   * the rules fileComplaint enforces: never on a cancelled booking, only one
+   * active dispute at a time, and otherwise while work is in progress or until
+   * the post-service filing window (counted from completion) closes. The
+   * Tasker-only customer no-show report has its own flow and is not covered.
+   */
+  private disputeFilingState(
+    booking: Pick<
+      UnifiedBookingWithRelations,
+      'status' | 'taskCompletedAt' | 'completionApprovedAt' | 'completionSubmittedAt' | 'complaints'
+    >,
+    filingWindowHours: number,
+    now = new Date(),
+  ) {
+    const active = booking.complaints[0] ?? null;
+    const anchor = booking.taskCompletedAt ?? booking.completionApprovedAt ?? booking.completionSubmittedAt;
+    const closesAt = anchor ? new Date(anchor.getTime() + filingWindowHours * 3_600_000) : null;
+    const reason =
+      booking.status === 'cancelled'
+        ? 'cancelled'
+        : active
+          ? 'active_dispute'
+          : booking.status === 'in_progress' || (closesAt && closesAt > now)
+            ? null
+            : closesAt
+              ? 'window_closed'
+              : 'not_started';
+    return {
+      canFile: reason === null,
+      reason,
+      filingClosesAt: closesAt?.toISOString() ?? null,
+      activeDisputeId: active?.id ?? null,
+      activeDisputeStatus: active?.status ?? null,
+    };
   }
 
   async next(user: User, locale: string) {

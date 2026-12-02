@@ -720,6 +720,22 @@ export class TaskerFinanceService {
     return true;
   }
 
+  /** When the post-service dispute filing window of a booking closes (same
+   *  completion anchor BookingsService uses when a dispute is filed). */
+  private async disputeFilingClosesAt(
+    bookingId: number,
+    transaction: Prisma.TransactionClient,
+  ): Promise<Date | null> {
+    const booking = await transaction.booking.findUnique({
+      where: { id: bookingId },
+      select: { taskCompletedAt: true, completionApprovedAt: true, completionSubmittedAt: true },
+    });
+    const anchor = booking?.taskCompletedAt ?? booking?.completionApprovedAt ?? booking?.completionSubmittedAt;
+    if (!anchor) return null;
+    const policy = await this.settings.disputePolicy(transaction);
+    return new Date(anchor.getTime() + policy.filingWindowHours * 3_600_000);
+  }
+
   async releaseMatureEarning(earningId: string, now = new Date()): Promise<boolean> {
     const policy = await this.settings.taskerFinancePolicy();
     return this.prisma.$transaction(async (transaction) => {
@@ -754,6 +770,19 @@ export class TaskerFinanceService {
         (earning.holdExtendedUntil && earning.holdExtendedUntil > now)
       )
         return false;
+
+      // Escrow invariant: money never leaves escrow while either party can still
+      // open a dispute. The clearance period and the dispute filing window are
+      // separate admin settings, so a clearance shorter than the window would
+      // otherwise release the earning first. Hold it until the window closes.
+      const filingClosesAt = await this.disputeFilingClosesAt(earning.bookingId, transaction);
+      if (filingClosesAt && filingClosesAt > now) {
+        await transaction.taskerEarning.update({
+          where: { id: earning.id },
+          data: { holdExtendedUntil: filingClosesAt },
+        });
+        return false;
+      }
 
       const [activeDisputes, providerDisputes] = await Promise.all([
         transaction.taskComplaint.count({
