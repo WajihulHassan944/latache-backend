@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { TaskerDashboardModule } from '../tasker-dashboard/tasker-dashboard.module';
 import { TaskerDepositsModule } from '../tasker-deposits/tasker-deposits.module';
 import { TrustBadgesModule } from '../taskers/trust-badges.module';
 import { AuthModule } from '../auth/auth.module';
@@ -28,6 +29,7 @@ import { PlatformSettingsModule } from '../platform-settings/platform-settings.m
 
 @Module({
   imports: [
+    TaskerDashboardModule,
     TaskerDepositsModule,
     TrustBadgesModule,
     AuthModule,

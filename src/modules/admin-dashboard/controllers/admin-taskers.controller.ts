@@ -38,6 +38,8 @@ import { AdminAnalyticsService } from '../services/admin-analytics.service';
 import { AdminTaskersService } from '../services/admin-taskers.service';
 import { PermanentDeleteDto } from '../../account-deletion/dto/permanent-delete.dto';
 import { AdminTrustBadgesUpdateDto } from '../dto/admin-trust-badges.dto';
+import { TaskerProfileService } from '../../tasker-dashboard/services/tasker-profile.service';
+import { AddTaskerAvailabilityDto } from '../../tasker-dashboard/dto/tasker-availability.dto';
 
 @ApiTags('54 Admin - Dashboard Taskers')
 @ApiBearerAuth('bearer')
@@ -49,7 +51,32 @@ export class AdminTaskersController {
   constructor(
     private readonly taskers: AdminTaskersService,
     private readonly analytics: AdminAnalyticsService,
+    private readonly taskerProfiles: TaskerProfileService,
   ) {}
+
+  @Get(':id/availability')
+  @Permissions('taskers.read')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({ summary: "A Tasker's upcoming availability slots (same view the Tasker sees)" })
+  listAvailability(@Param('id', ParseIntPipe) id: number) {
+    return this.taskerProfiles.listAvailability(id);
+  }
+
+  @Post(':id/availability')
+  @Permissions('taskers.manage')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({ summary: "Add availability slots for a Tasker (same rules as the Tasker's own endpoint)" })
+  addAvailability(@Param('id', ParseIntPipe) id: number, @Body() dto: AddTaskerAvailabilityDto) {
+    return this.taskerProfiles.addAvailability(id, dto);
+  }
+
+  @Delete(':id/availability/:slotId')
+  @Permissions('taskers.manage')
+  @ApiParam({ name: 'id', required: true, type: Number, description: 'Tasker user ID.', example: 58 })
+  @ApiOperation({ summary: 'Remove an open availability slot of a Tasker (booked slots are refused)' })
+  removeAvailability(@Param('id', ParseIntPipe) id: number, @Param('slotId', ParseIntPipe) slotId: number) {
+    return this.taskerProfiles.deleteAvailability(id, slotId);
+  }
 
   @Get()
   @Permissions('taskers.read')

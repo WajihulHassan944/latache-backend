@@ -38,6 +38,6 @@ import { TaskerWalletService } from './services/tasker-wallet.service';
     TaskerProfileService,
     TaskerDashboardService,
   ],
-  exports: [TaskerWalletService, TaskerTasksService, TaskerDashboardService],
+  exports: [TaskerWalletService, TaskerTasksService, TaskerDashboardService, TaskerProfileService],
 })
 export class TaskerDashboardModule {}
