@@ -39,3 +39,27 @@ export const getDayTitle = (date: string, now = new Date()): string => {
     timeZone: 'UTC',
   }).format(target);
 };
+
+/** Platform wall-clock zone: slot times are entered and shown in Moroccan local time. */
+export const APP_TIME_ZONE = 'Africa/Casablanca';
+
+/** Today's date and the minutes past midnight in the platform's local time zone. */
+export const zonedNow = (
+  now = new Date(),
+  timeZone = APP_TIME_ZONE,
+): { date: string; minutes: number } => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '00';
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+};

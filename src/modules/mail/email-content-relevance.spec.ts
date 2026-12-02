@@ -24,18 +24,18 @@ const booking = (overrides: Partial<Parameters<typeof bookingLifecycleEmailTempl
 
 describe('email content relevance', () => {
   describe('security notice only where a secret is involved', () => {
-    it.each(['en', 'ar', 'ary'])('verification OTP email keeps the notice and shield (%s)', (locale) => {
+    it.each(['en', 'ar', 'ary'])('verification OTP email keeps the notice (no AI artwork) (%s)', (locale) => {
       const html = verificationEmailTemplate({ name: 'Sara', otp: 123456, expiryMinutes: 5, locale });
-      expect(html).toContain(LATACHE_EMAIL_ASSETS.shield.url);
+      expect(html).not.toContain(LATACHE_EMAIL_ASSETS.shield.url);
       if (locale === 'en') SECURITY_EN.forEach((line) => expect(html).toContain(line));
       if (locale === 'ar') expect(html).toContain(SECURITY_AR);
       if (locale === 'ary') expect(html).toContain(SECURITY_ARY);
     });
 
-    it('password reset OTP email keeps the notice and shield', () => {
+    it('password reset OTP email keeps the notice (no AI artwork)', () => {
       const html = passwordResetOtpTemplate({ name: 'Sara', otp: 334018, expiryMinutes: 15 });
       SECURITY_EN.forEach((line) => expect(html).toContain(line));
-      expect(html).toContain(LATACHE_EMAIL_ASSETS.shield.url);
+      expect(html).not.toContain(LATACHE_EMAIL_ASSETS.shield.url);
     });
 
     it('admin welcome keeps its own credential-specific notice, not the OTP wording', () => {

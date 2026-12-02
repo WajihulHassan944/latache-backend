@@ -345,7 +345,9 @@ export class TaskersService {
           currency,
         );
       }
-      const result = await this.repository.list(effectiveQuery, locale);
+      const financePolicy = await this.platformSettings.taskerFinancePolicy();
+      const requireDeposit = financePolicy.signupDepositEnabled && financePolicy.signupDepositAmount > 0;
+      const result = await this.repository.list(effectiveQuery, locale, requireDeposit);
       return {
         ...result,
         currency: { code: currency.code, symbol: currency.symbol, market: currency.market },

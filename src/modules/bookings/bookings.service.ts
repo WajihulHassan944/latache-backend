@@ -18,6 +18,7 @@ import {
   dateOnlyToDate,
   isTodayOrFutureDate,
   todayDateOnly,
+  zonedNow,
 } from '../../common/utils/date.util';
 import { formatLocation } from '../../common/utils/location.util';
 import { normalizePagination } from '../../common/utils/pagination.util';
@@ -211,6 +212,7 @@ export class BookingsService {
         ? { requestId: dto.customTimeRequestId, customerId: requesterId }
         : undefined,
       dto.customTime !== false,
+      dto.durationMinutes,
     );
     const currency = await this.platformSettings.currencyContext();
     const view = await this.quoteView(
@@ -308,6 +310,7 @@ export class BookingsService {
       undefined,
       customTime,
       dto.customTime !== false,
+      dto.durationMinutes,
     );
     const preflightStart = parseTimeToMinutes(preflight.slot.startTime) ?? 0;
     const preflightEnd = parseTimeToMinutes(preflight.slot.endTime) ?? preflightStart;
@@ -351,6 +354,7 @@ export class BookingsService {
           transaction,
           customTime,
           dto.customTime !== false,
+          dto.durationMinutes,
         );
         const currency = await this.platformSettings.currencyContext(transaction);
         const bookingHourlyRate = this.platformSettings.convertUsdAmount(
@@ -374,6 +378,12 @@ export class BookingsService {
             },
           });
           availabilityId = customSlot.id;
+        } else if (context.slot.cover) {
+          availabilityId = await this.claimAvailabilityRange(transaction, context.tasker.id, dto.date, {
+            startTime: context.slot.startTime,
+            endTime: context.slot.endTime,
+            cover: context.slot.cover,
+          });
         } else {
           if (!(await this.repository.claimSlot(context.slot.id, transaction))) {
             throw new ConflictException('Requested slot has already been booked');
@@ -3471,6 +3481,7 @@ export class BookingsService {
     transaction?: Prisma.TransactionClient,
     customTime?: { requestId: string; customerId: number },
     allowCustomTime = true,
+    durationMinutes?: number,
   ) {
     const db = (transaction ?? this.prisma) as Prisma.TransactionClient;
     const tasker = await db.user.findFirst({
@@ -3485,6 +3496,12 @@ export class BookingsService {
       select: { id: true, firstName: true, lastName: true, profilePicture: true, rating: true },
     });
     if (!tasker) throw new NotFoundException('Tasker not found');
+    if (await this.depositOutstanding(db, taskerId)) {
+      throw new ConflictException({
+        code: 'TASKER_DEPOSIT_OUTSTANDING',
+        message: 'This Tasker is not taking bookings yet',
+      });
+    }
     const service = await db.service.findFirst({ where: { slug: serviceSlug, isActive: true } });
     if (!service) throw new BadRequestException(`Unknown service: ${serviceSlug}`);
     const option = serviceOptionId
@@ -3503,12 +3520,13 @@ export class BookingsService {
 
     // slot.id === null = custom time: book() carries it on a dedicated, never-offered
     // isCustom slot, and the Tasker accepts/rejects it like any pending booking.
+    const wantedMinutes = durationMinutes ?? this.minimumBillableMinutes;
     const customSlot = () => ({
       id: null,
       startTime: formatMinutesAs24Hour(requestedMinutes),
-      endTime: formatMinutesAs24Hour(Math.min(requestedMinutes + this.minimumBillableMinutes, 23 * 60 + 59)),
+      endTime: formatMinutesAs24Hour(Math.min(requestedMinutes + wantedMinutes, 23 * 60 + 59)),
     });
-    let slot: { id: number | null; startTime: string; endTime: string };
+    let slot: { id: number | null; startTime: string; endTime: string; cover?: AvailabilityRow[] };
     if (customTime) {
       // Legacy two-phase flow: an accepted custom-time request for this exact booking.
       await this.customTimeRequests.assertUsableForBooking(
@@ -3520,12 +3538,29 @@ export class BookingsService {
       const availability = await db.userAvailability.findMany({
         where: { userId: taskerId, date: dateOnlyToDate(date), isBooked: false, isCustom: false },
       });
-      const match = availability.find(
-        (item) => parseTimeToMinutes(item.startTime) === requestedMinutes,
-      );
-      if (match) slot = match;
-      else if (allowCustomTime) slot = customSlot();
-      else throw new ConflictException('Requested date/time is unavailable');
+      if (durationMinutes) {
+        // A start time anywhere inside the Tasker's open hours, for the
+        // customer's estimated duration. Only that part of the window is
+        // booked; the rest stays open for other customers.
+        const end = requestedMinutes + durationMinutes;
+        const cover = end <= 24 * 60 ? coveringAvailability(availability, requestedMinutes, end) : null;
+        if (cover?.[0]) {
+          slot = {
+            id: cover[0].id,
+            startTime: formatMinutesAs24Hour(requestedMinutes),
+            endTime: formatMinutesAs24Hour(Math.min(end, 23 * 60 + 59)),
+            cover,
+          };
+        } else if (allowCustomTime) slot = customSlot();
+        else throw new ConflictException('Requested date/time is unavailable');
+      } else {
+        const match = availability.find(
+          (item) => parseTimeToMinutes(item.startTime) === requestedMinutes,
+        );
+        if (match) slot = match;
+        else if (allowCustomTime) slot = customSlot();
+        else throw new ConflictException('Requested date/time is unavailable');
+      }
     }
     if (this.isPastSlotStart(date, slot.startTime))
       throw new ConflictException('Requested date/time is unavailable');
@@ -3554,10 +3589,64 @@ export class BookingsService {
 
   /** Same-day bookings are allowed, but a slot whose start time already elapsed today cannot be booked. */
   private isPastSlotStart(date: string, startTime: string, now = new Date()): boolean {
-    if (date !== todayDateOnly(now)) return false;
+    // Slot times are Moroccan local time.
+    const local = zonedNow(now);
+    if (date > local.date) return false;
+    if (date < local.date) return true;
     const slotMinutes = parseTimeToMinutes(startTime);
-    const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
-    return slotMinutes === null || slotMinutes <= nowMinutes;
+    return slotMinutes === null || slotMinutes <= local.minutes;
+  }
+
+  /** True while the platform requires a security deposit this Tasker has not settled yet. */
+  private async depositOutstanding(db: Prisma.TransactionClient, taskerId: number): Promise<boolean> {
+    const policy = await this.platformSettings.taskerFinancePolicy(db);
+    if (!policy.signupDepositEnabled || policy.signupDepositAmount <= 0) return false;
+    const deposit = await db.taskerDeposit.findUnique({ where: { taskerId }, select: { status: true } });
+    return deposit !== null && !['paid', 'waived'].includes(deposit.status);
+  }
+
+  /**
+   * Books [slot.startTime, slot.endTime] out of the open window rows that cover
+   * it: the first row becomes the booked range, any time left before or after
+   * is re-opened as its own row, and fully swallowed rows are removed (or hidden
+   * when an old booking still references them).
+   */
+  private async claimAvailabilityRange(
+    transaction: Prisma.TransactionClient,
+    taskerId: number,
+    date: string,
+    slot: { startTime: string; endTime: string; cover: AvailabilityRow[] },
+  ): Promise<number> {
+    const start = parseTimeToMinutes(slot.startTime) ?? 0;
+    const end = parseTimeToMinutes(slot.endTime) ?? start;
+    for (const row of slot.cover) {
+      if (!(await this.repository.claimSlot(row.id, transaction))) {
+        throw new ConflictException('Requested slot has already been booked');
+      }
+    }
+    const first = slot.cover[0];
+    const last = slot.cover[slot.cover.length - 1];
+    if (!first || !last) throw new ConflictException('Requested date/time is unavailable');
+    const firstStart = parseTimeToMinutes(first.startTime) ?? start;
+    const lastEnd = parseTimeToMinutes(last.endTime) ?? end;
+    const reopen: Array<{ startTime: string; endTime: string }> = [];
+    if (firstStart < start) reopen.push({ startTime: formatMinutesAs24Hour(firstStart), endTime: slot.startTime });
+    if (lastEnd > end) reopen.push({ startTime: slot.endTime, endTime: formatMinutesAs24Hour(lastEnd) });
+    for (const range of reopen) {
+      await transaction.userAvailability.create({
+        data: { userId: taskerId, date: dateOnlyToDate(date), ...range, isBooked: false, isCustom: false },
+      });
+    }
+    await transaction.userAvailability.update({
+      where: { id: first.id },
+      data: { startTime: slot.startTime, endTime: slot.endTime },
+    });
+    for (const row of slot.cover.slice(1)) {
+      const referenced = await transaction.booking.count({ where: { availabilityId: row.id } });
+      if (referenced === 0) await transaction.userAvailability.delete({ where: { id: row.id } });
+      else await transaction.userAvailability.update({ where: { id: row.id }, data: { isCustom: true } });
+    }
+    return first.id;
   }
 
   private async quoteView(
@@ -3836,4 +3925,26 @@ export class BookingsService {
     if (user.role !== UserRole.Customer && user.role !== UserRole.Tasker)
       throw new ForbiddenException('Bookings dashboard is available to customers and taskers');
   }
+}
+
+type AvailabilityRow = { id: number; startTime: string; endTime: string };
+
+/**
+ * The chain of open window rows that together cover [start, end) without a gap,
+ * or null when the Tasker is not free for the whole range.
+ */
+export function coveringAvailability<T extends AvailabilityRow>(rows: T[], start: number, end: number): T[] | null {
+  const sorted = [...rows].sort((a, b) => (parseTimeToMinutes(a.startTime) ?? 0) - (parseTimeToMinutes(b.startTime) ?? 0));
+  const chain: T[] = [];
+  let cursor = start;
+  for (const row of sorted) {
+    const rowStart = parseTimeToMinutes(row.startTime);
+    const rowEnd = parseTimeToMinutes(row.endTime);
+    if (rowStart === null || rowEnd === null || rowEnd <= cursor) continue;
+    if (rowStart > cursor) break;
+    chain.push(row);
+    cursor = rowEnd;
+    if (cursor >= end) return chain;
+  }
+  return null;
 }

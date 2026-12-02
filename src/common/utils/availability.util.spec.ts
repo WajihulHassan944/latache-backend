@@ -22,12 +22,16 @@ describe('validateAvailabilitySlots', () => {
     ).toThrow(BadRequestException);
   });
 
-  it('rejects a slot today whose start time has already passed or is right now', () => {
+  // now = 10:30 UTC = 11:30 in Casablanca (UTC+1).
+  it('accepts a window for today that is still running, so the rest of it can be booked', () => {
     expect(() =>
-      validateAvailabilitySlots([{ date: '2026-09-23', startTime: '09:00', endTime: '12:00' }], now),
-    ).toThrow(/already passed/);
+      validateAvailabilitySlots([{ date: '2026-09-23', startTime: '09:00', endTime: '17:00' }], now),
+    ).not.toThrow();
+  });
+
+  it('rejects a window for today that has already ended (local time)', () => {
     expect(() =>
-      validateAvailabilitySlots([{ date: '2026-09-23', startTime: '10:30', endTime: '12:00' }], now),
+      validateAvailabilitySlots([{ date: '2026-09-23', startTime: '09:00', endTime: '11:30' }], now),
     ).toThrow(/already passed/);
   });
 

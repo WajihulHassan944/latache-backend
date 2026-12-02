@@ -148,4 +148,19 @@ export class BookTaskerDto {
   @IsOptional()
   @IsBoolean()
   customTime?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Estimated job length in minutes (60-720). When sent, `time` may be any start inside the Tasker open hours: ' +
+      'only that range is booked and the rest of the window stays open. A range that does not fit the open hours ' +
+      'becomes a custom-time request the Tasker accepts or rejects.',
+    minimum: 60,
+    maximum: 720,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(60)
+  @Max(720)
+  durationMinutes?: number;
 }

@@ -59,11 +59,19 @@ const verificationCopy: Record<EmailLocale, SecurityEmailCopy> = {
   },
 };
 
-const otpBlock = (otp: number): string =>
-  `<div dir="ltr" style="margin:22px 0 20px;padding:22px 16px 14px;border:1px solid #f1d49d;border-radius:20px;background:#fae9c9;background:linear-gradient(100deg,#fae8c5,#fff8e9,#f7dda8);color:#572006;font-size:42px;font-weight:700;letter-spacing:12px;text-align:center">${escapeHtml(String(otp))}<div style="margin-top:10px;color:#b46c22;font-size:13px;font-weight:400;letter-spacing:3px">━━━━ ◆ ━━━━</div></div>`;
+const otpBlock = (otp: number): string => {
+  const digits = String(otp)
+    .split('')
+    .map(
+      (digit) =>
+        `<td style="padding:0 4px"><div style="width:46px;height:58px;border:1px solid #e6d3bd;border-radius:12px;background:#fbf6ef;color:#3d1d10;font-family:'Courier New',monospace;font-size:30px;font-weight:700;line-height:58px;text-align:center">${escapeHtml(digit)}</div></td>`,
+    )
+    .join('');
+  return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" dir="ltr" style="margin:28px auto 24px"><tr>${digits}</tr></table>`;
+};
 
 const expiryBlock = (text: string, rtl: boolean): string =>
-  `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 8px;border:1px solid #f0dfbd;border-radius:999px;background:#fbf0dd"><tr><td width="46" style="padding:12px 0 12px 15px;color:#9d5719;font-size:20px;text-align:center;direction:ltr">◷</td><td style="padding:12px 18px 12px 6px;color:#4f291c;font-size:14px;line-height:21px;text-align:${rtl ? 'right' : 'left'}">${escapeHtml(text)}</td></tr></table>`;
+  `<p style="margin:0 0 8px;color:#7a6457;font-size:14px;line-height:21px;text-align:${rtl ? 'right' : 'center'}">${escapeHtml(text)}</p>`;
 
 export const verificationEmailTemplate = (params: {
   name: string;
@@ -81,8 +89,8 @@ export const verificationEmailTemplate = (params: {
     preheader: copy.preheader(params.otp),
     locale,
     securityNotice: {},
-    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:46px;line-height:54px;text-align:center">${copy.title}</h1>
-      <p style="margin:20px 0 18px;color:#a66229;font-size:21px;line-height:29px;text-align:center">${copy.greeting(name)}</p>
+    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;text-align:center">${copy.title}</h1>
+      <p style="margin:18px 0 8px;color:#3d1d10;font-size:16px;line-height:24px;text-align:center">${copy.greeting(name)}</p>
       <p style="margin:0;color:#563226;font-size:16px;line-height:25px;text-align:center">${copy.intro}</p>
       ${otpBlock(params.otp)}
       ${expiryBlock(copy.expiry(params.expiryMinutes, device), isRtlEmailLocale(locale))}`,
@@ -151,8 +159,8 @@ export const passwordResetOtpTemplate = (params: {
     preheader: copy.preheader(params.otp),
     locale,
     securityNotice: {},
-    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:46px;line-height:54px;text-align:center">${copy.title}</h1>
-      <p style="margin:20px 0 18px;color:#a66229;font-size:21px;line-height:29px;text-align:center">${copy.greeting(name)}</p>
+    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;text-align:center">${copy.title}</h1>
+      <p style="margin:18px 0 8px;color:#3d1d10;font-size:16px;line-height:24px;text-align:center">${copy.greeting(name)}</p>
       <p style="margin:0;color:#563226;font-size:16px;line-height:25px;text-align:center">${copy.intro}</p>
       ${otpBlock(params.otp)}
       ${expiryBlock(copy.expiry(params.expiryMinutes), isRtlEmailLocale(locale))}`,
@@ -221,8 +229,8 @@ export const payoutPinResetOtpTemplate = (params: {
     preheader: copy.preheader(params.otp),
     locale,
     securityNotice: {},
-    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:46px;line-height:54px;text-align:center">${copy.title}</h1>
-      <p style="margin:20px 0 18px;color:#a66229;font-size:21px;line-height:29px;text-align:center">${copy.greeting(name)}</p>
+    content: `<h1 class="email-title" style="margin:0;color:#60230c;font-family:Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;text-align:center">${copy.title}</h1>
+      <p style="margin:18px 0 8px;color:#3d1d10;font-size:16px;line-height:24px;text-align:center">${copy.greeting(name)}</p>
       <p style="margin:0;color:#563226;font-size:16px;line-height:25px;text-align:center">${copy.intro}</p>
       ${otpBlock(params.otp)}
       ${expiryBlock(copy.expiry(params.expiryMinutes), isRtlEmailLocale(locale))}`,

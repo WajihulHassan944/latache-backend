@@ -92,6 +92,12 @@ export class AdminTaskersService {
             ...(query.onboardingStatus ? { onboardingStatus: query.onboardingStatus } : {}),
           }),
       ...(query.isElite === undefined ? {} : { isElite: query.isElite }),
+      ...(query.depositStatus === 'unpaid'
+        ? { taskerDeposit: { is: { status: 'pending' } } }
+        : query.depositStatus === 'settled'
+          ? { taskerDeposit: { is: { status: { in: ['paid', 'waived'] } } } }
+          : {}),
+      ...(query.city ? { serviceAreaCity: { contains: query.city, mode: 'insensitive' } } : {}),
       ...(search
         ? {
             OR: [
@@ -140,6 +146,8 @@ export class AdminTaskersService {
       submittedAt: true,
       createdAt: true,
       _count: { select: { userServices: true, bookingsAsTasker: true } },
+      taskerDeposit: { select: { status: true, amount: true, currency: true } },
+      userServices: { select: { hourlyRate: true, service: { select: { name: true, slug: true } } }, take: 4 },
     } satisfies Prisma.UserSelect;
 
     let taskers: Array<Prisma.UserGetPayload<{ select: typeof select }>>;
@@ -185,7 +193,7 @@ export class AdminTaskersService {
     }
 
     const ids = taskers.map((tasker) => tasker.id);
-    const [earningRows, completionRates, currency] = await Promise.all([
+    const [earningRows, completionRates, currency, statusCounts] = await Promise.all([
       ids.length
         ? this.prisma.taskerWalletLedgerEntry.groupBy({
             by: ['taskerId'],
@@ -195,6 +203,7 @@ export class AdminTaskersService {
         : Promise.resolve([]),
       this.completionRatesFor(ids),
       this.platformSettings.currencyContext(),
+      this.statusCounts(),
     ]);
     const earnings = new Map(earningRows.map((row) => [row.taskerId, money(row._sum.amount)]));
 
@@ -230,9 +239,32 @@ export class AdminTaskersService {
         location: [tasker.serviceAreaArea, tasker.serviceAreaCity].filter(Boolean).join(', '),
         submittedAt: tasker.submittedAt?.toISOString() ?? null,
         joinedAt: tasker.createdAt.toISOString(),
+        depositStatus: tasker.taskerDeposit?.status ?? null,
+        services: (tasker.userServices ?? []).map((row) => ({
+          name: row.service.name ?? row.service.slug ?? '',
+          slug: row.service.slug,
+          hourlyRate: this.platformSettings.convertUsdAmount(Number(row.hourlyRate), currency),
+        })),
       })),
+      statusCounts,
       pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) },
     };
+  }
+
+  /** Counts behind the Tasker Management filter cards. */
+  private async statusCounts() {
+    const base: Prisma.UserWhereInput = { roles: { has: UserRole.Tasker }, deletedAt: null };
+    const [awaitingReview, active, depositUnpaid, suspended, banned, rejected] = await Promise.all([
+      this.prisma.user.count({
+        where: { ...base, taskerProfile: { is: { status: 'pending_approval' } }, onboardingStatus: { in: ['submitted', 'pending_review'] } },
+      }),
+      this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'active' } } } }),
+      this.prisma.user.count({ where: { ...base, onboardingStatus: 'approved', taskerDeposit: { is: { status: 'pending' } } } }),
+      this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'suspended' } } } }),
+      this.prisma.user.count({ where: { ...base, taskerProfile: { is: { status: 'deactivated' } } } }),
+      this.prisma.user.count({ where: { ...base, onboardingStatus: 'rejected' } }),
+    ]);
+    return { awaitingReview, active, depositUnpaid, suspended, banned, rejected };
   }
 
   private async completionRatesFor(ids: number[]): Promise<Map<number, number>> {
@@ -393,8 +425,11 @@ export class AdminTaskersService {
       const blocking = Object.entries(checks)
         .filter(([key, value]) => value === false && !ADVISORY_CHECKS.has(key))
         .map(([key]) => key);
-      const depositBlocker = await this.deposits.approvalBlocker(taskerId);
-      if (depositBlocker) blocking.push(depositBlocker);
+      // The security deposit is no longer an approval prerequisite: the admin
+      // approves first, then the Tasker pays it before taking bookings
+      // (TaskerDepositsService.bookingBlocker). Creating the row now makes the
+      // "pay your deposit" step visible to the Tasker right after approval.
+      await this.deposits.forTasker(taskerId);
       if (blocking.length > 0) {
         const reasons = blocking.map((key) => APPROVAL_BLOCKER_LABELS[key] ?? key);
         throw new ConflictException({

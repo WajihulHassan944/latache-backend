@@ -5,15 +5,13 @@ describe('premium email design and Darija architecture', () => {
   const root = process.cwd();
   const read = (path: string): string => readFileSync(join(root, path), 'utf8');
 
-  it('uses one TypeScript shell with the canonical hosted artwork', () => {
+  it('uses one TypeScript shell with the real logo and no AI artwork (Dec 2026 redesign)', () => {
     const layout = read('src/modules/mail/email-layout.ts');
     const mail = read('src/modules/mail/mail.service.ts');
-    expect(layout).toContain('data-latache-email-shell="v1"');
+    expect(layout).toContain('data-latache-email-shell="v2"');
     expect(layout).toContain('images/logo-email.png');
-    expect(layout).toContain('latache-email-header_hcqhvb.png');
-    expect(layout).toContain('latache-security-shield_oioyd1.png');
-    expect(layout).toContain('latache-email-footer_abofsj.png');
-    expect(layout).toContain('<center>');
+    expect(layout).not.toContain('${LATACHE_EMAIL_ASSETS.header.url}');
+    expect(layout).not.toContain('${LATACHE_EMAIL_ASSETS.shield.url}');
     expect(layout).not.toContain('Get the Latache App');
     expect(layout).not.toContain('App Store');
     expect(layout).not.toContain('Google Play');

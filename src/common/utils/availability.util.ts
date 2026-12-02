@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { isTodayOrFutureDate, todayDateOnly } from './date.util';
+import { isTodayOrFutureDate, zonedNow } from './date.util';
 import { parseTimeToMinutes, rangesOverlap, type TimeRange } from './time.util';
 
 export interface AvailabilitySlotInput extends TimeRange {
@@ -20,19 +20,20 @@ export const validateAvailabilitySlots = (
     );
   }
 
-  // Same UTC-minutes convention as booking's isPastSlotStart: a slot for today
-  // whose start time has already been reached can never be booked.
-  const today = todayDateOnly(now);
-  const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  // A slot for today is still useful while its end time is ahead (customers
+  // can book the rest of it); only a window that has fully ended is rejected.
+  // Times are Moroccan local time, the zone Taskers enter them in.
+  const local = zonedNow(now);
   const elapsed = slots.filter((slot) => {
-    if (slot.date !== today) return false;
-    const start = parseTimeToMinutes(slot.startTime);
-    return start !== null && start <= nowMinutes;
+    if (slot.date > local.date) return false;
+    if (slot.date < local.date) return true;
+    const end = parseTimeToMinutes(slot.endTime);
+    return end !== null && end <= local.minutes;
   });
   if (elapsed.length) {
     throw new BadRequestException(
-      `Availability start time(s) have already passed today: ${elapsed
-        .map((slot) => `${slot.date} ${slot.startTime}`)
+      `Availability time(s) have already passed today: ${elapsed
+        .map((slot) => `${slot.date} ${slot.startTime}-${slot.endTime}`)
         .join(', ')}`,
     );
   }

@@ -84,7 +84,8 @@ export class TaskerDepositsService {
     }
 
     const base = this.config.get<string>('frontend.baseUrl', 'http://localhost:3000').replace(/\/$/, '');
-    const returnPage = `${base}/${locale}/tasker/onboarding/deposit`;
+    // Approved Taskers pay from their dashboard (the deposit now follows approval).
+    const returnPage = `${base}/${locale}/tasker/dashboard`;
     const metadata = { purpose: 'tasker_deposit', taskerId: String(user.id), depositId: deposit.id };
     const session = await client.checkout.sessions.create({
       mode: 'payment',
@@ -152,6 +153,14 @@ export class TaskerDepositsService {
     const { required, deposit } = await this.forTasker(taskerId);
     if (!required) return null;
     return deposit && SATISFIED.has(deposit.status) ? null : 'signupDepositPaid';
+  }
+
+  /** Booking gate: an approved Tasker takes bookings only once a required deposit is settled. */
+  async bookingBlocker(taskerId: number, transaction?: Prisma.TransactionClient): Promise<boolean> {
+    const policy = await this.settings.taskerFinancePolicy(transaction);
+    if (!policy.signupDepositEnabled || policy.signupDepositAmount <= 0) return false;
+    const deposit = await (transaction ?? this.prisma).taskerDeposit.findUnique({ where: { taskerId }, select: { status: true } });
+    return deposit !== null && !SATISFIED.has(deposit.status);
   }
 
   async requirePayable(taskerId: number): Promise<DepositRow> {

@@ -17,6 +17,7 @@ function buildService(listResult: unknown) {
   const platformSettings = {
     serviceRadiusPolicy: jest.fn().mockResolvedValue({ enforcementEnabled: false }),
     currencyContext: jest.fn().mockResolvedValue(currency),
+    taskerFinancePolicy: jest.fn().mockResolvedValue({ signupDepositEnabled: false, signupDepositAmount: 0 }),
     convertPlatformAmountToUsd: jest.fn((value: number) => value),
     convertUsdAmount: jest.fn((value: number) => value),
   } as unknown as PlatformSettingsService;
@@ -37,6 +38,7 @@ describe('TaskersService.list location precedence', () => {
     expect(repository.list).toHaveBeenCalledWith(
       expect.objectContaining({ lat: 1, lng: 2 }),
       'en',
+      false,
     );
   });
 
@@ -46,6 +48,7 @@ describe('TaskersService.list location precedence', () => {
     expect(repository.list).toHaveBeenCalledWith(
       expect.objectContaining({ lat: 33.5731, lng: -7.5898 }),
       'en',
+      false,
     );
   });
 

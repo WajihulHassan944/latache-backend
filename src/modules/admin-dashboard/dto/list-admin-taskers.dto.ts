@@ -33,6 +33,14 @@ export class ListAdminTaskersDto extends AdminPaginationDto {
   @IsBoolean()
   isElite?: boolean;
 
+  @ApiPropertyOptional({
+    enum: ['unpaid', 'settled'],
+    description: 'unpaid = approved Taskers whose security deposit is still pending (not bookable yet).',
+  })
+  @IsOptional()
+  @IsIn(['unpaid', 'settled'])
+  depositStatus?: 'unpaid' | 'settled';
+
   @ApiPropertyOptional({ example: 'Islamabad', description: 'Matches the Tasker\'s configured service-area city.' })
   @IsOptional()
   @IsString()

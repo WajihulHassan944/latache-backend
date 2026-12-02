@@ -2,10 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TaskerSort } from '../../common/enums/tasker-sort.enum';
 import { UserRole } from '../../common/enums/user-role.enum';
-import { dateOnlyFromDate, dateOnlyToDate, todayDateOnly } from '../../common/utils/date.util';
+import { dateOnlyFromDate, dateOnlyToDate, zonedNow } from '../../common/utils/date.util';
 import { formatLocation } from '../../common/utils/location.util';
 import { normalizePagination } from '../../common/utils/pagination.util';
-import { to12Hour, to24Hour } from '../../common/utils/time.util';
+import { formatMinutesAs24Hour, parseTimeToMinutes, to12Hour, to24Hour } from '../../common/utils/time.util';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma, type Service } from '../../generated/prisma/client';
 import { ListTaskersQueryDto } from './dto/list-taskers-query.dto';
@@ -96,7 +96,7 @@ export class TaskersRepository {
     });
   }
 
-  async list(query: ListTaskersQueryDto, locale = this.locales.defaultLocale) {
+  async list(query: ListTaskersQueryDto, locale = this.locales.defaultLocale, requireDeposit = false) {
     if ((query.lat === undefined) !== (query.lng === undefined)) {
       throw new Error('LAT_LNG_PAIR_REQUIRED');
     }
@@ -130,6 +130,14 @@ export class TaskersRepository {
         WHERE tp."userId" = u."id" AND tp."status" = 'active'
       )`,
     ];
+    // Approved Taskers only appear to customers once their security deposit is
+    // settled (paid or waived) while the platform requires one.
+    if (requireDeposit) {
+      eligibleConditions.push(Prisma.sql`NOT EXISTS (
+        SELECT 1 FROM "TaskerDeposits" td
+        WHERE td."taskerId" = u."id" AND td."status" IN ('pending', 'refunded')
+      )`);
+    }
 
     if (query.serviceSlug) {
       representativeConditions.push(Prisma.sql`s."slug" = ${query.serviceSlug}`);
@@ -318,6 +326,7 @@ export class TaskersRepository {
     const activeBadgeByTaskerId = taskerIds.length
       ? await this.activeBadgesByTaskerId(taskerIds)
       : new Map<number, ActiveBadge>();
+    const nextAvailable = await this.nextAvailableByTaskerId(taskerIds);
 
     return {
       items: rows.map((row) => ({
@@ -346,6 +355,7 @@ export class TaskersRepository {
           yearsOfExperience: skill.yearsOfExperience,
         })),
         trustBadges: publicTrustBadges(row.trustBadges, row.trustBadgesOverride),
+        nextAvailable: nextAvailable.get(Number(row.id)) ?? null,
         activeBadge: activeBadgeByTaskerId.get(row.id) ?? null,
         distanceKm: row.distanceKm === null ? null : Math.round(Number(row.distanceKm) * 10) / 10,
         location: formatLocation({
@@ -474,19 +484,30 @@ export class TaskersRepository {
         userId: id,
         isBooked: false,
         isCustom: false,
-        date: { gte: dateOnlyToDate(todayDateOnly()) },
+        date: { gte: dateOnlyToDate(zonedNow().date) },
       },
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
     });
+    // Today's windows start no earlier than the next half hour (Moroccan
+    // local time), and a window that has already ended is not offered.
+    const local = zonedNow();
+    const earliestToday = Math.ceil((local.minutes + 1) / 30) * 30;
     const dayMap = new Map<string, AvailabilityResponseSlot[]>();
     for (const slot of slots) {
       const date = dateOnlyFromDate(slot.date);
+      let startTime = slot.startTime;
+      if (date === local.date) {
+        const start = parseTimeToMinutes(slot.startTime);
+        const end = parseTimeToMinutes(slot.endTime);
+        if (start === null || end === null || end - Math.max(start, earliestToday) < 60) continue;
+        if (start < earliestToday) startTime = formatMinutesAs24Hour(earliestToday);
+      }
       const daySlots = dayMap.get(date) ?? [];
       daySlots.push({
         id: slot.id.toString(),
-        startTime: to24Hour(slot.startTime),
+        startTime: to24Hour(startTime),
         endTime: to24Hour(slot.endTime),
-        startTimeAMPM: to12Hour(slot.startTime),
+        startTimeAMPM: to12Hour(startTime),
         endTimeAMPM: to12Hour(slot.endTime),
       });
       dayMap.set(date, daySlots);
@@ -495,6 +516,7 @@ export class TaskersRepository {
     return {
       taskerId: user.id.toString(),
       timezone: this.config.get<string>('app.timezone', 'Africa/Casablanca'),
+      minimumDurationMinutes: this.config.get<number>('payments.minimumBillableMinutes', 120),
       days: [...dayMap.entries()].map(([date, slotsForDay]) => ({
         date,
         slots: slotsForDay.sort((left, right) => left.startTime.localeCompare(right.startTime)),
@@ -509,6 +531,34 @@ export class TaskersRepository {
    * and the badge itself still active. When a tasker holds more than one
    * active badge, the highest-tier one wins (by EliteTier.rank).
    */
+  /**
+   * Earliest bookable start per Tasker (today's windows clipped to the next half
+   * hour, Moroccan time) for the "Next available" line on listing cards.
+   */
+  private async nextAvailableByTaskerId(taskerIds: number[]): Promise<Map<number, { date: string; startTime: string }>> {
+    const result = new Map<number, { date: string; startTime: string }>();
+    if (!taskerIds.length) return result;
+    const local = zonedNow();
+    const earliestToday = Math.ceil((local.minutes + 1) / 30) * 30;
+    const rows = await this.prisma.userAvailability.findMany({
+      where: { userId: { in: taskerIds }, isBooked: false, isCustom: false, date: { gte: dateOnlyToDate(local.date) } },
+      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+      select: { userId: true, date: true, startTime: true, endTime: true },
+      take: Math.min(2000, taskerIds.length * 40),
+    });
+    for (const row of rows) {
+      if (result.has(row.userId)) continue;
+      const date = dateOnlyFromDate(row.date);
+      const start = parseTimeToMinutes(row.startTime);
+      const end = parseTimeToMinutes(row.endTime);
+      if (start === null || end === null) continue;
+      const from = date === local.date ? Math.max(start, earliestToday) : start;
+      if (end - from < 60) continue;
+      result.set(row.userId, { date, startTime: formatMinutesAs24Hour(from) });
+    }
+    return result;
+  }
+
   private async activeBadgesByTaskerId(taskerIds: number[]): Promise<Map<number, ActiveBadge>> {
     const assignments: ActiveBadgeAssignment[] = await this.prisma.eliteTaskerBadge.findMany({
       where: { taskerId: { in: taskerIds }, revokedAt: null, badge: { isActive: true } },
