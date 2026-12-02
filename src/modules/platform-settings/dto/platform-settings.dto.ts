@@ -410,7 +410,7 @@ export class TaskerFinanceSettingsDto {
     example: true,
     default: false,
     description:
-      'When enabled, a new Tasker must pay the signup security deposit before an admin can approve them and before they can accept bookings.',
+      'When enabled, an approved Tasker must pay the security deposit before they appear in search and can be booked. It does not block admin approval.',
   })
   @IsOptional()
   @IsBoolean()

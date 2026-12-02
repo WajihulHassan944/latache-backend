@@ -199,7 +199,7 @@ export class TaskerDepositsService {
         category: 'payments',
         type: 'tasker_deposit_paid',
         title: 'Deposit received',
-        body: `Your signup deposit of ${updated.currency} ${Number(updated.amount).toFixed(2)} was received. Your application can now be approved.`,
+        body: `Your signup deposit of ${updated.currency} ${Number(updated.amount).toFixed(2)} was received. Customers can now find and book you.`,
         entityType: 'tasker_deposit',
         entityId: updated.id,
         audienceRole: UserRole.Tasker,

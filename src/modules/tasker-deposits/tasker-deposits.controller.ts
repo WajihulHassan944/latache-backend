@@ -81,7 +81,7 @@ export class TaskerDepositController {
   @ApiOperation({
     summary: 'My signup deposit status',
     description:
-      'required=false when the platform has no deposit policy. When required and not satisfied, pay it by card via POST stripe-checkout (or CMI when enabled), or an admin records a bank transfer. Reading this also settles a paid Stripe session. Admin approval of the application is blocked until it is paid or waived.',
+      'required=false when the platform has no deposit policy. When required and not satisfied, pay it by card via POST stripe-checkout (or CMI when enabled), or an admin records a bank transfer. Reading this also settles a paid Stripe session. Until it is paid or waived an approved Tasker is hidden from discovery and cannot be booked; it does not block admin approval.',
   })
   get(@CurrentUser() user: User) {
     return this.deposits.taskerView(user.id);
