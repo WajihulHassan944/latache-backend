@@ -2687,3 +2687,31 @@ model AccountingExpense {
   @@index([status, expenseDate], map: "accounting_expenses_status_date_idx")
   @@map("AccountingExpenses")
 }
+
+/// Searchable technical log for admins (System Logs page): every email send
+/// attempt, server errors and auth failures. Written fire-and-forget by
+/// SystemLogService; purged after SYSTEM_LOG_RETENTION_DAYS (default 60).
+model SystemLog {
+  id         String   @id @default(cuid()) @db.VarChar(40)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  /// info | warn | error
+  level      String   @db.VarChar(8)
+  /// email | http | auth | payment | job | system
+  category   String   @db.VarChar(24)
+  event      String   @db.VarChar(64)
+  message    String   @db.VarChar(1000)
+  /// Lower-cased address the entry is about (recipient, login email).
+  email      String?  @db.VarChar(254)
+  userId     Int?
+  requestId  String?  @db.VarChar(64)
+  method     String?  @db.VarChar(8)
+  path       String?  @db.VarChar(300)
+  statusCode Int?
+  context    Json?
+
+  @@index([createdAt(sort: Desc)], map: "system_logs_created_idx")
+  @@index([email, createdAt(sort: Desc)], map: "system_logs_email_idx")
+  @@index([category, createdAt(sort: Desc)], map: "system_logs_category_idx")
+  @@index([level, createdAt(sort: Desc)], map: "system_logs_level_idx")
+  @@map("SystemLogs")
+}

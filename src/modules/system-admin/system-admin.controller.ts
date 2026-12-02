@@ -1,7 +1,7 @@
 import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsISO8601, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsISO8601, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -13,6 +13,7 @@ import type { AuthenticatedRequest } from '../../common/types/authenticated-requ
 import { UserRole } from '../../common/enums/user-role.enum';
 import { AdminSearchService } from './admin-search.service';
 import { SystemAdminService } from './system-admin.service';
+import { SystemLogsService } from './system-logs.service';
 
 class FailedQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
@@ -38,6 +39,24 @@ class AuditQueryDto {
   @IsOptional() @IsISO8601() to?: string;
 }
 
+class SystemLogQueryDto {
+  @IsOptional() @IsString() @MaxLength(200) q?: string;
+  @IsOptional() @IsIn(['info', 'warn', 'error']) level?: string;
+  @IsOptional() @IsIn(['email', 'http', 'auth', 'payment', 'job', 'system']) category?: string;
+  @IsOptional() @IsISO8601() from?: string;
+  @IsOptional() @IsISO8601() to?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+}
+
+class EmailCheckQueryDto {
+  @IsString() @MaxLength(254) email!: string;
+}
+
+class EmailUnblockDto {
+  @IsEmail() @MaxLength(254) email!: string;
+}
+
 @ApiTags('69 System (admin)')
 @ApiBearerAuth('bearer')
 @UseGuards(AdminAuthGuard, PermissionsGuard)
@@ -48,6 +67,7 @@ export class SystemAdminController {
     private readonly audit: AdminAuditService,
     private readonly system: SystemAdminService,
     private readonly search: AdminSearchService,
+    private readonly logs: SystemLogsService,
   ) {}
 
   @Get('search')
@@ -103,5 +123,28 @@ export class SystemAdminController {
   @ApiOperation({ summary: 'Admin action history with filters (who did what, when, to which record)' })
   auditLogs(@Query() query: AuditQueryDto) {
     return this.system.auditLogs(query);
+  }
+
+  @Get('logs')
+  @Permissions('system.read')
+  @ApiOperation({ summary: 'Technical log: email sends, server errors and auth failures. Search by email, text, path, request id or user id.' })
+  systemLogs(@Query() query: SystemLogQueryDto) {
+    return this.logs.list(query);
+  }
+
+  @Get('logs/email-check')
+  @Permissions('system.read')
+  @ApiOperation({ summary: 'Why did this address not get our email? Account, our send history, notification queue and Brevo delivery events.' })
+  emailCheck(@Query() query: EmailCheckQueryDto) {
+    return this.logs.emailCheck(query.email);
+  }
+
+  @Post('logs/email-unblock')
+  @Permissions('system.manage')
+  @ApiOperation({ summary: 'Remove an address from the Brevo transactional block list. Audited.' })
+  async emailUnblock(@Body() body: EmailUnblockDto, @CurrentUser() admin: User) {
+    const result = await this.logs.brevoUnblock(body.email);
+    await this.audit.record({ actorId: admin.id, action: 'system_email_unblocked', entityType: 'email', entityId: body.email.toLowerCase().slice(0, 64), metadata: result });
+    return result;
   }
 }

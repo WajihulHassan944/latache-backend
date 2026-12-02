@@ -6,8 +6,10 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { SystemLogService } from '../../infrastructure/observability/system-log.service';
 import { ConfigService } from '@nestjs/config';
 import { MAIL_TRANSPORTER } from './mail.constants';
 import type { MailRecipientAddress, MailTransporter } from './mail.types';
@@ -36,6 +38,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(MAIL_TRANSPORTER) private readonly transporter: MailTransporter,
     private readonly config: ConfigService,
+    @Optional() private readonly systemLog?: SystemLogService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -212,42 +215,58 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     text: string;
     attachments?: MailAttachment[];
   }): Promise<void> {
+    const provider = this.isResendEnabled() ? 'resend' : this.isBrevoEnabled() ? 'brevo' : 'smtp';
     try {
-      if (this.isResendEnabled()) {
-        await this.sendWithResend(params);
-        return;
-      }
-      if (this.isBrevoEnabled()) {
-        await this.sendWithBrevo(params);
-        return;
-      }
+      let messageId: string | undefined;
+      if (provider === 'resend') {
+        messageId = await this.sendWithResend(params);
+      } else if (provider === 'brevo') {
+        messageId = await this.sendWithBrevo(params);
+      } else {
+        const delivery = await this.transporter.sendMail({
+          from: this.config.getOrThrow<string>('mail.from'),
+          ...(this.replyTo() ? { replyTo: this.replyTo() } : {}),
+          ...params,
+        });
+        const requestedRecipient = this.normalizeRecipient(params.to);
+        const acceptedRecipients = delivery.accepted.map((recipient) =>
+          this.normalizeRecipient(recipient),
+        );
+        if (!acceptedRecipients.includes(requestedRecipient)) {
+          throw new Error('SMTP_RECIPIENT_NOT_ACCEPTED');
+        }
 
-      const delivery = await this.transporter.sendMail({
-        from: this.config.getOrThrow<string>('mail.from'),
-        ...(this.replyTo() ? { replyTo: this.replyTo() } : {}),
-        ...params,
+        const responseCode = /^\d{3}/.exec(delivery.response ?? '')?.[0] ?? 'unknown';
+        messageId = delivery.messageId || undefined;
+        this.logger.log(
+          JSON.stringify({
+            event: 'smtp_delivery_accepted',
+            provider: 'smtp',
+            recipientDomain: requestedRecipient.split('@')[1] ?? 'unknown',
+            messageId: delivery.messageId || 'unknown',
+            responseCode,
+          }),
+        );
+      }
+      this.systemLog?.record({
+        level: 'info',
+        category: 'email',
+        event: 'email_sent',
+        message: `Accepted by ${provider}: "${params.subject}"`,
+        email: params.to,
+        context: { provider, subject: params.subject, messageId: messageId ?? null, attachments: params.attachments?.length ?? 0 },
       });
-      const requestedRecipient = this.normalizeRecipient(params.to);
-      const acceptedRecipients = delivery.accepted.map((recipient) =>
-        this.normalizeRecipient(recipient),
-      );
-      if (!acceptedRecipients.includes(requestedRecipient)) {
-        throw new Error('SMTP_RECIPIENT_NOT_ACCEPTED');
-      }
-
-      const responseCode = /^\d{3}/.exec(delivery.response ?? '')?.[0] ?? 'unknown';
-      this.logger.log(
-        JSON.stringify({
-          event: 'smtp_delivery_accepted',
-          provider: 'smtp',
-          recipientDomain: requestedRecipient.split('@')[1] ?? 'unknown',
-          messageId: delivery.messageId || 'unknown',
-          responseCode,
-        }),
-      );
     } catch (error) {
       const message = this.safeErrorMessage(error);
       this.logger.error(`Email delivery failed: ${message}`);
+      this.systemLog?.record({
+        level: 'error',
+        category: 'email',
+        event: 'email_failed',
+        message: `${provider} rejected "${params.subject}": ${message}`,
+        email: params.to,
+        context: { provider, subject: params.subject },
+      });
       throw new ServiceUnavailableException('Email delivery is temporarily unavailable');
     }
   }
@@ -265,7 +284,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     html: string;
     text: string;
     attachments?: MailAttachment[];
-  }): Promise<void> {
+  }): Promise<string | undefined> {
     const apiKey = this.config.getOrThrow<string>('mail.resendApiKey');
     const from = this.config.get<string>('mail.resendFrom') ?? this.config.getOrThrow<string>('mail.from');
     const response = await fetch('https://api.resend.com/emails', {
@@ -303,6 +322,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         messageId: payload.id ?? 'unknown',
       }),
     );
+    return payload.id;
   }
 
   private isBrevoEnabled(): boolean {
@@ -318,7 +338,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     html: string;
     text: string;
     attachments?: MailAttachment[];
-  }): Promise<void> {
+  }): Promise<string | undefined> {
     const apiKey = this.config.getOrThrow<string>('mail.brevoApiKey');
     const from = this.config.get<string>('mail.brevoFrom') ?? this.config.getOrThrow<string>('mail.from');
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -357,6 +377,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         messageId: payload.messageId ?? 'unknown',
       }),
     );
+    return payload.messageId;
   }
 
   private replyTo(): string | undefined {
