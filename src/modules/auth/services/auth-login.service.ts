@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,6 +14,7 @@ import type { Prisma } from '../../../generated/prisma/client';
 import { success, type SuccessEnvelope } from '../auth-response';
 import type { LoginDto, RefreshTokenDto } from '../dto';
 import { AuthRepository } from '../repositories/auth.repository';
+import { SystemLogService } from '../../../infrastructure/observability/system-log.service';
 import { AuthLockoutService } from './auth-lockout.service';
 import { AuthRoleService } from './auth-role.service';
 import { AuthTokenService, type AuthTokens, type SessionMetadata } from './auth-token.service';
@@ -27,6 +29,7 @@ export class AuthLoginService {
     private readonly roles: AuthRoleService,
     private readonly config: ConfigService,
     private readonly lockout: AuthLockoutService,
+    @Optional() private readonly systemLog?: SystemLogService,
   ) {}
 
   async login(
@@ -81,6 +84,7 @@ export class AuthLoginService {
       loginLockedUntil: null,
       lastFailedLoginAt: null,
     });
+    recordLogin(this.systemLog, updated, selectedRole, metadata, 'password');
     return success(
       { user: serializeUser(updated, selectedRole), tokens },
       updated.mustChangePassword
@@ -178,4 +182,35 @@ export class AuthLoginService {
     }
     return this.dummyPasswordHash;
   }
+}
+
+/**
+ * One "auth / login_success" System Log row per sign-in, so admins can see who
+ * signed in to which account, as which role, from where (Admin > System Logs).
+ * Matters most for shared accounts such as the super admin.
+ */
+export function recordLogin(
+  systemLog: SystemLogService | undefined,
+  user: { id: number; email: string | null; firstName?: string | null; lastName?: string | null },
+  role: string,
+  metadata: SessionMetadata,
+  method: string,
+): void {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
+  systemLog?.record({
+    level: 'info',
+    category: 'auth',
+    event: 'login_success',
+    message: `${name || user.email || `User ${user.id}`} signed in as ${role.replace(/_/g, ' ')} (${method})`,
+    email: user.email,
+    userId: user.id,
+    path: '/api/auth/login',
+    context: {
+      role,
+      method,
+      ipAddress: metadata.ipAddress ?? null,
+      device: metadata.deviceName ?? metadata.device ?? null,
+      userAgent: metadata.userAgent ?? null,
+    },
+  });
 }

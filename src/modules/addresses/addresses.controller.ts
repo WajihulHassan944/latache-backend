@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
+import { AllowPendingProfile, Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import type { User } from '../../generated/prisma/client';
@@ -12,7 +12,10 @@ import { AddressesService } from './addresses.service';
 @ApiTags('22 Saved Addresses')
 @ApiBearerAuth('bearer')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.Customer)
+// Addresses belong to the person (keyed by user id), not the role: the same
+// Home/Office list shows on both the Customer and the Tasker side.
+@Roles(UserRole.Customer, UserRole.Tasker)
+@AllowPendingProfile()
 @Controller('addresses')
 export class AddressesController {
   constructor(private readonly addresses: AddressesService) {}

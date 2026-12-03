@@ -9,7 +9,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
-import { Roles } from '../../../common/decorators/roles.decorator';
+import { Roles, AllowPendingProfile } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/user-role.enum';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import type { User } from '../../../generated/prisma/client';
@@ -33,6 +33,12 @@ import { TaskerProfileService } from '../services/tasker-profile.service';
 @ApiBearerAuth('bearer')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.Tasker)
+// A Tasker waiting for approval must see and edit what they entered during
+// onboarding (client request, Dec 2026): without this every read came back
+// 403 (empty Settings) and Save failed with "Tasker profile is pending
+// approval". Suspended/deactivated accounts are still stopped by the identity
+// guard, and nothing here makes the Tasker bookable.
+@AllowPendingProfile()
 @Controller('tasker-dashboard/profile')
 export class TaskerProfileController {
   constructor(private readonly profile: TaskerProfileService) {}

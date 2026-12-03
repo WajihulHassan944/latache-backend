@@ -29,6 +29,10 @@ const VISIBLE_IN_LIST: Prisma.TaskNotificationWhereInput = {
 };
 
 const EMAIL_NOTIFIED_TYPES = new Set<string>([
+  // Account moderation: the person must hear why, even if they never open the app again.
+  'account_suspended',
+  'account_deactivated',
+  'account_active',
   'tasker_onboarding_reminder',
   'tasker_application_approved',
   'tasker_application_rejected',
@@ -219,6 +223,13 @@ export class NotificationsService {
     }
   }
 
+  /** Account suspended/closed/reactivated emails link to the Contact page, where an appeal or question reaches support. */
+  private accountEmailContext(locale: string | undefined): { actionUrl: string } {
+    const l = ['en', 'ar', 'ary', 'fr', 'es'].includes(String(locale)) ? String(locale) : 'en';
+    const base = (process.env.WEB_APP_URL ?? 'https://xn--latche-yta.com').replace(/\/+$/, '');
+    return { actionUrl: `${base}/${l}/contact` };
+  }
+
   private async bookingEmailContext(
     recipientId: number,
     notification: { entityType: string | null; entityId: string | null },
@@ -318,7 +329,7 @@ export class NotificationsService {
       include: {
         user: { select: { email: true, firstName: true, lastName: true, preferredLanguage: true } },
         notification: {
-          select: { id: true, title: true, body: true, templateKey: true, entityType: true, entityId: true },
+          select: { id: true, type: true, title: true, body: true, templateKey: true, templateParams: true, entityType: true, entityId: true },
         },
       },
       orderBy: { createdAt: 'asc' },
@@ -340,7 +351,9 @@ export class NotificationsService {
         const context =
           row.notification.entityType === 'tasker_onboarding'
             ? await this.onboardingEmailContext(row.userId, locale)
-            : await this.bookingEmailContext(row.userId, row.notification, locale);
+            : row.notification.type.startsWith('account_')
+              ? this.accountEmailContext(locale)
+              : await this.bookingEmailContext(row.userId, row.notification, locale);
         await this.mail.sendBookingLifecycleEmail({
           to: row.user.email,
           name: [row.user.firstName, row.user.lastName].filter(Boolean).join(' '),

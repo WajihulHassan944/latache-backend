@@ -8,6 +8,7 @@ export interface SystemLogQuery {
   q?: string;
   level?: string;
   category?: string;
+  event?: string;
   from?: string;
   to?: string;
   page?: number;
@@ -49,6 +50,7 @@ export class SystemLogsService {
     const where: Prisma.SystemLogWhereInput = {
       ...(query.level ? { level: query.level } : {}),
       ...(query.category ? { category: query.category } : {}),
+      ...(query.event ? { event: query.event } : {}),
       ...(query.from || query.to
         ? { createdAt: { ...(query.from ? { gte: new Date(query.from) } : {}), ...(query.to ? { lte: new Date(query.to) } : {}) } }
         : {}),

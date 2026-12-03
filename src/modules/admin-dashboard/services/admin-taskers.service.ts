@@ -10,6 +10,7 @@ import {
 import { Prisma, type User } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { UserRole } from '../../../common/enums/user-role.enum';
+import { accountModerationBody } from '../../notifications/account-moderation-copy';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
 import { AuthSessionsRepository } from '../../auth/repositories/auth-sessions.repository';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -801,8 +802,9 @@ export class AdminTaskersService {
               ? 'Tasker account reactivated'
               : dto.action === 'suspend'
                 ? 'Tasker account suspended'
-                : 'Tasker account deactivated',
-          body: dto.reason?.trim() || 'Your tasker account status was updated by an administrator.',
+                : 'Your Tasker account has been closed',
+          body: accountModerationBody(dto.action, dto.reason),
+          templateParams: { reason: dto.reason?.trim() ?? '' },
           entityType: 'tasker',
           entityId: String(taskerId),
         },

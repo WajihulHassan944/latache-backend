@@ -63,9 +63,18 @@ const ARABIC_TEMPLATES: Record<string, LocalizedTemplate> = {
     title: 'لم تتم الموافقة على طلب الانضمام',
     body: 'لم تتم الموافقة على طلب انضمامك كمنفذ في Latache.',
   },
-  account_suspended: { title: 'تم تعليق الحساب', body: 'تم تعليق حسابك في Latache.' },
-  account_deactivated: { title: 'تم إلغاء تفعيل الحساب', body: 'تم إلغاء تفعيل حسابك في Latache.' },
-  account_active: { title: 'تم تفعيل الحساب', body: 'أصبح حسابك في Latache نشطاً من جديد.' },
+  account_suspended: {
+    title: 'تم تعليق حسابك',
+    body: 'تم تعليق حسابك في Latache مؤقتاً. السبب: {reason}. لا يمكنك الحجز أو قبول المهام أثناء التعليق. لطلب مراجعة القرار، سجّل الدخول وقدّم طعناً أو تواصل مع فريق الدعم عبر صفحة اتصل بنا.',
+  },
+  account_deactivated: {
+    title: 'تم إغلاق حسابك',
+    body: 'تم إغلاق حسابك في Latache من طرف فريقنا. السبب: {reason}. إذا كنت تعتقد أن هذا خطأ، تواصل مع فريق الدعم عبر صفحة اتصل بنا مع ذكر بريدك الإلكتروني وسنراجع حالتك.',
+  },
+  account_active: {
+    title: 'تم تفعيل حسابك من جديد',
+    body: 'أصبح حسابك في Latache نشطاً من جديد. يمكنك تسجيل الدخول واستخدامه كالمعتاد.',
+  },
   booking_payment_required: { title: 'الدفع مطلوب', body: 'يلزم إتمام الدفع لتأكيد هذا الحجز.' },
   booking_payment_succeeded: { title: 'تم الدفع', body: 'تمت تسوية دفعة الحجز بنجاح.' },
   booking_wallet_payment_succeeded: {
@@ -345,9 +354,18 @@ const DARIJA_TEMPLATES: Record<string, LocalizedTemplate> = {
     title: 'ما تقبلش طلب الانضمام',
     body: 'ما تقبلش طلب الانضمام ديالك كمهني ف Latache.',
   },
-  account_suspended: { title: 'تعلق الحساب', body: 'تعلق الحساب ديالك ف Latache.' },
-  account_deactivated: { title: 'توقف الحساب', body: 'توقف الحساب ديالك ف Latache.' },
-  account_active: { title: 'تفعل الحساب', body: 'ولا الحساب ديالك ف Latache نشيط من جديد.' },
+  account_suspended: {
+    title: 'الحساب ديالك تعلق',
+    body: 'الحساب ديالك ف Latache تعلق مؤقتاً. السبب: {reason}. ما تقدرش تحجز ولا تقبل مهام حتى يرجع. باش نعاودو نشوفو القرار، دخل وصيفط طعن ولا تواصل مع الدعم من صفحة اتصل بنا.',
+  },
+  account_deactivated: {
+    title: 'الحساب ديالك تسد',
+    body: 'الفريق ديالنا سد الحساب ديالك ف Latache. السبب: {reason}. إلا كنتي كتشوف بلي هادشي غلط، تواصل مع الدعم من صفحة اتصل بنا وعطينا الإيميل ديالك ونعاودو نشوفو.',
+  },
+  account_active: {
+    title: 'الحساب ديالك رجع خدام',
+    body: 'الحساب ديالك ف Latache رجع نشيط. تقدر تدخل وتخدم بيه عادي.',
+  },
   booking_payment_required: { title: 'الخلصة مطلوبة', body: 'خاص تكمل الخلصة باش تأكد هاد الحجز.' },
   booking_payment_succeeded: { title: 'تخلص الحجز', body: 'تسوات خلصة الحجز بنجاح.' },
   booking_wallet_payment_succeeded: {
@@ -624,9 +642,18 @@ const FRENCH_TEMPLATES: Record<string, LocalizedTemplate> = {
     title: 'Candidature non approuvée',
     body: "Votre demande pour devenir Tasker chez Latache n'a pas été approuvée.",
   },
-  account_suspended: { title: 'Compte suspendu', body: 'Votre compte Latache a été suspendu.' },
-  account_deactivated: { title: 'Compte désactivé', body: 'Votre compte Latache a été désactivé.' },
-  account_active: { title: 'Compte réactivé', body: 'Votre compte Latache est de nouveau actif.' },
+  account_suspended: {
+    title: 'Votre compte est suspendu',
+    body: 'Votre compte Latache a été suspendu temporairement. Motif : {reason}. Pendant la suspension, vous ne pouvez ni réserver ni accepter de missions. Pour demander un réexamen, connectez-vous et faites appel, ou contactez notre support via la page Contact.',
+  },
+  account_deactivated: {
+    title: 'Votre compte a été fermé',
+    body: 'Votre compte Latache a été fermé par notre équipe. Motif : {reason}. Si vous pensez qu\'il s\'agit d\'une erreur, contactez notre support via la page Contact en indiquant votre adresse e-mail et nous réexaminerons votre dossier.',
+  },
+  account_active: {
+    title: 'Votre compte est de nouveau actif',
+    body: 'Votre compte Latache est de nouveau actif. Vous pouvez vous connecter et l\'utiliser normalement.',
+  },
   booking_payment_required: { title: 'Paiement requis', body: 'Le paiement doit être finalisé pour confirmer cette réservation.' },
   booking_payment_succeeded: { title: 'Paiement effectué', body: 'Le paiement de la réservation a été réglé avec succès.' },
   booking_wallet_payment_succeeded: {
@@ -905,9 +932,18 @@ const SPANISH_TEMPLATES: Record<string, LocalizedTemplate> = {
     title: 'Solicitud no aprobada',
     body: 'Tu solicitud para ser Tasker en Latache no fue aprobada.',
   },
-  account_suspended: { title: 'Cuenta suspendida', body: 'Tu cuenta de Latache fue suspendida.' },
-  account_deactivated: { title: 'Cuenta desactivada', body: 'Tu cuenta de Latache fue desactivada.' },
-  account_active: { title: 'Cuenta activada', body: 'Tu cuenta de Latache está activa de nuevo.' },
+  account_suspended: {
+    title: 'Tu cuenta está suspendida',
+    body: 'Tu cuenta de Latache se ha suspendido temporalmente. Motivo: {reason}. Mientras dure la suspensión no puedes reservar ni aceptar trabajos. Para pedir una revisión, inicia sesión y presenta una apelación, o contacta con soporte desde la página de Contacto.',
+  },
+  account_deactivated: {
+    title: 'Tu cuenta ha sido cerrada',
+    body: 'Nuestro equipo ha cerrado tu cuenta de Latache. Motivo: {reason}. Si crees que es un error, contacta con soporte desde la página de Contacto indicando tu correo electrónico y revisaremos tu caso.',
+  },
+  account_active: {
+    title: 'Tu cuenta vuelve a estar activa',
+    body: 'Tu cuenta de Latache vuelve a estar activa. Puedes iniciar sesión y usarla con normalidad.',
+  },
   booking_payment_required: { title: 'Pago requerido', body: 'Debes completar el pago para confirmar esta reserva.' },
   booking_payment_succeeded: { title: 'Pago realizado', body: 'El pago de la reserva se completó correctamente.' },
   booking_wallet_payment_succeeded: {
@@ -1132,25 +1168,41 @@ const SPANISH_TEMPLATES: Record<string, LocalizedTemplate> = {
   tasker_plan_revenue_share: { title: 'Participación de ingresos añadida', body: 'La participación de ingresos de tu plan por esta reserva se añadió a tu billetera.' },
 };
 
+/**
+ * Fills `{name}` placeholders from the notification's templateParams (e.g. the
+ * admin's reason on a suspension), so translated templates keep the specifics
+ * the English body carries. A placeholder with no value collapses to "-".
+ */
+function interpolate(template: LocalizedTemplate, params: unknown): LocalizedTemplate {
+  const values = params && typeof params === 'object' ? (params as Record<string, unknown>) : {};
+  const replace = (text: string) =>
+    text.replace(/\{(\w+)\}/g, (_, key: string) => {
+      const value = values[key];
+      return typeof value === 'string' && value.trim() ? value.trim() : typeof value === 'number' ? String(value) : '-';
+    });
+  return { title: replace(template.title), body: replace(template.body) };
+}
+
 @Injectable()
 export class NotificationTemplateService {
   render(
     templateKey: string | null | undefined,
     locale: string,
-    fallback: { title: string; body: string },
+    fallback: { title: string; body: string; templateParams?: unknown },
   ): RenderedNotification {
+    const fill = (template: LocalizedTemplate) => interpolate(template, fallback.templateParams);
     if (locale === 'ar' && templateKey && ARABIC_TEMPLATES[templateKey]) {
-      return { ...ARABIC_TEMPLATES[templateKey], locale: 'ar', fallback: false };
+      return { ...fill(ARABIC_TEMPLATES[templateKey]), locale: 'ar', fallback: false };
     }
     if (locale === 'ary' && templateKey && DARIJA_TEMPLATES[templateKey]) {
-      return { ...DARIJA_TEMPLATES[templateKey], locale: 'ary', fallback: false };
+      return { ...fill(DARIJA_TEMPLATES[templateKey]), locale: 'ary', fallback: false };
     }
     if (locale === 'fr' && templateKey && FRENCH_TEMPLATES[templateKey]) {
-      return { ...FRENCH_TEMPLATES[templateKey], locale: 'fr', fallback: false };
+      return { ...fill(FRENCH_TEMPLATES[templateKey]), locale: 'fr', fallback: false };
     }
     if (locale === 'es' && templateKey && SPANISH_TEMPLATES[templateKey]) {
-      return { ...SPANISH_TEMPLATES[templateKey], locale: 'es', fallback: false };
+      return { ...fill(SPANISH_TEMPLATES[templateKey]), locale: 'es', fallback: false };
     }
-    return { ...fallback, locale: 'en', fallback: locale !== 'en' };
+    return { title: fallback.title, body: fallback.body, locale: 'en', fallback: locale !== 'en' };
   }
 }

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { compare } from 'bcryptjs';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
@@ -19,6 +20,8 @@ import type { LinkSocialAuthDto, SocialAuthDto } from '../dto/social-auth.dto';
 import type { SocialAuthProvider } from '../social-auth.constants';
 import { AuthSessionsRepository } from '../repositories/auth-sessions.repository';
 import { AuthRoleService } from './auth-role.service';
+import { recordLogin } from './auth-login.service';
+import { SystemLogService } from '../../../infrastructure/observability/system-log.service';
 import { AuthTokenService, type SessionMetadata } from './auth-token.service';
 import { SocialAuthProviderService, type VerifiedSocialIdentity } from './social-auth-provider.service';
 
@@ -32,6 +35,7 @@ export class SocialAuthService {
     private readonly locales: LocaleService,
     private readonly audit: AdminAuditService,
     private readonly sessions: AuthSessionsRepository,
+    @Optional() private readonly systemLog?: SystemLogService,
   ) {}
 
   async authenticate(provider: SocialAuthProvider, dto: SocialAuthDto, metadata: SessionMetadata) {
@@ -182,6 +186,7 @@ export class SocialAuthService {
       return { user, tokens, selectedRole, created, linked, taskerEnrollmentRequired };
     });
 
+    recordLogin(this.systemLog, result.user, result.selectedRole, metadata, provider);
     return success(
       {
         user: serializeUser(result.user, result.selectedRole),

@@ -43,6 +43,8 @@ class SystemLogQueryDto {
   @IsOptional() @IsString() @MaxLength(200) q?: string;
   @IsOptional() @IsIn(['info', 'warn', 'error']) level?: string;
   @IsOptional() @IsIn(['email', 'http', 'auth', 'payment', 'job', 'system']) category?: string;
+  /** Exact event name, e.g. login_success for the Recent logins view. */
+  @IsOptional() @IsString() @MaxLength(64) event?: string;
   @IsOptional() @IsISO8601() from?: string;
   @IsOptional() @IsISO8601() to?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;

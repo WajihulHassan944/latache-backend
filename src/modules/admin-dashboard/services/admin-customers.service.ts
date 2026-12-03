@@ -10,6 +10,7 @@ import { Prisma, type User } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { AccountStatus } from '../../../common/enums/account-status.enum';
 import { UserRole } from '../../../common/enums/user-role.enum';
+import { accountModerationBody } from '../../notifications/account-moderation-copy';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
 import { AuthSessionsRepository } from '../../auth/repositories/auth-sessions.repository';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -1009,10 +1010,9 @@ export class AdminCustomersService {
               ? 'Account reactivated'
               : dto.action === 'suspend'
                 ? 'Account suspended'
-                : 'Account deactivated',
-          body:
-            dto.reason?.trim() ||
-            'Your Latache account status has been updated by an administrator.',
+                : 'Your account has been closed',
+          body: accountModerationBody(dto.action, dto.reason),
+          templateParams: { reason: dto.reason?.trim() ?? '' },
           entityType: 'account',
           entityId: String(customerId),
         },
