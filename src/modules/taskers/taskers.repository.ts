@@ -203,6 +203,8 @@ export class TaskersRepository {
       eligibleConditions.push(Prisma.sql`(
         lower(concat_ws(' ', u."firstName", u."lastName")) LIKE lower(${rawSearch})
         OR lower(COALESCE(u."bio", '')) LIKE lower(${rawSearch})
+        OR lower(COALESCE(u."serviceAreaLabel", '')) LIKE lower(${rawSearch})
+        OR lower(COALESCE(u."serviceAreaCity", '')) LIKE lower(${rawSearch})
         OR EXISTS (
           SELECT 1
           FROM "UserServices" search_us
@@ -217,6 +219,15 @@ export class TaskersRepository {
               OR COALESCE(search_st."normalizedDescription", '') LIKE ${normalizedSearch}
             )
         )
+      )`);
+    }
+
+    const area = query.area?.trim();
+    if (area) {
+      const rawArea = `%${area}%`;
+      eligibleConditions.push(Prisma.sql`(
+        lower(COALESCE(u."serviceAreaLabel", '')) LIKE lower(${rawArea})
+        OR lower(COALESCE(u."serviceAreaCity", '')) LIKE lower(${rawArea})
       )`);
     }
 

@@ -218,10 +218,13 @@ export class TaskersController {
     @RequestLocale() locale: string,
     @Req() request: DiscoveryRequest,
   ) {
-    const defaultAddress = request.user
+    // A typed area or the "all Taskers" directory replaces the implicit
+    // saved-address filter; otherwise it would silently hide most Taskers.
+    const useSavedLocation = !query.anywhere && !query.area?.trim();
+    const defaultAddress = request.user && useSavedLocation
       ? await this.addresses.getDefaultLocation(request.user.id)
       : null;
-    const savedLocation = resolveSavedLocation(defaultAddress, request.guest);
+    const savedLocation = useSavedLocation ? resolveSavedLocation(defaultAddress, request.guest) : null;
     return this.taskers.list(query, locale, savedLocation);
   }
 

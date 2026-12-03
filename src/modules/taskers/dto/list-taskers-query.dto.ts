@@ -8,6 +8,7 @@ import {
   IsPositive,
   Matches,
   IsString,
+  MaxLength,
   Max,
   Min,
 } from 'class-validator';
@@ -37,6 +38,16 @@ export class ListTaskersQueryDto {
   @IsOptional()
   @IsString()
   serviceSlug?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Area or city typed by the customer (e.g. "Gueliz" or "Marrakech"). Matches the service-area label or city, case-insensitive. Use lat/lng/radius for distance-based search.',
+    example: 'Marrakech',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  area?: string;
 
   @ApiPropertyOptional({ example: '2026-08-25', description: 'Return only Taskers with an open availability slot on this date.' })
   @IsOptional()
@@ -100,6 +111,16 @@ export class ListTaskersQueryDto {
   @Transform(toBoolean)
   @IsBoolean()
   isElite?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Directory mode: ignore the saved default address / guest location and search everywhere (lat/lng and area still apply when sent).',
+  })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  anywhere?: boolean;
 
   @ApiPropertyOptional({ example: 10, minimum: 0, description: 'Minimum hourly rate, inclusive.' })
   @IsOptional()
