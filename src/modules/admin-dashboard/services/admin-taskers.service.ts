@@ -43,6 +43,17 @@ const UNFINISHED_TASKER_WHERE: Prisma.UserWhereInput = {
     },
   ],
 };
+
+/**
+ * Any Tasker account, at any stage (unverified sign-up, submitted, approved,
+ * rejected, suspended). Used for single-Tasker admin lookups (details,
+ * verify, profile edits) — NOT the unfinished filter above, which would 404
+ * every submitted application.
+ */
+const ANY_TASKER_WHERE: Prisma.UserWhereInput = {
+  deletedAt: null,
+  OR: [{ roles: { has: UserRole.Tasker } }, { onboardingStatus: 'pending_tasker_verification' }],
+};
 import { AccountDeletionService } from '../../account-deletion/account-deletion.service';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 import { TrustBadgesService } from '../../taskers/trust-badges.service';
@@ -478,7 +489,7 @@ export class AdminTaskersService {
 
   async details(taskerId: number) {
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
+      where: { id: taskerId, AND: [ANY_TASKER_WHERE] },
       include: {
         taskerProfile: true,
         userServices: { include: { service: true }, orderBy: { createdAt: 'asc' } },
@@ -588,7 +599,7 @@ export class AdminTaskersService {
 
   async verify(actor: User, taskerId: number, dto: TaskerVerificationActionDto) {
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
+      where: { id: taskerId, AND: [ANY_TASKER_WHERE] },
       include: {
         taskerProfile: true,
         _count: { select: { userServices: true, availability: true } },
@@ -820,7 +831,7 @@ export class AdminTaskersService {
     }
 
     const tasker = await this.prisma.user.findFirst({
-      where: { id: taskerId, AND: [UNFINISHED_TASKER_WHERE] },
+      where: { id: taskerId, AND: [ANY_TASKER_WHERE] },
     });
     if (!tasker) throw new NotFoundException('Tasker not found');
 

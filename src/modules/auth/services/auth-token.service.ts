@@ -201,6 +201,13 @@ export class AuthTokenService {
     metadata: SessionMetadata,
     transaction?: Prisma.TransactionClient,
   ): Promise<void> {
+    // Only a real client-supplied deviceId identifies a device (the mobile
+    // apps send one). Browsers don't, and a user-agent string is shared by
+    // everyone on the same browser version: matching on it made two people
+    // signed in to one account (e.g. the super admin from two offices) log
+    // each other out on every login. Web sessions are bounded by
+    // MAX_ACTIVE_SESSIONS instead.
+    if (!metadata.deviceId) return;
     await this.sessions.revokeSameDevice(
       userId,
       role,
