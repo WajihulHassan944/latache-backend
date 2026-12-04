@@ -61,14 +61,17 @@ describe('Tasker-proposed reschedule, requiring customer approval', () => {
     const start = bookings.indexOf('async respondRescheduleProposal(');
     const end = bookings.indexOf('private serializeRescheduleProposal(');
     const body = bookings.slice(start, end);
-    expect(body).toContain('this.repository.findOpenSlotsForDate(');
-    expect(body).toContain('this.repository.claimSlot(slot.id, transaction)');
-    expect(body).toContain('isBooked: false');
+    // Same helper as the direct reschedule: keeps the booked length, re-checks the time is still open.
+    expect(body).toContain('this.claimRescheduleRange(');
+    expect(body).toContain("'Proposed'");
+    expect(body).toContain('estimatedDurationMinutes: slot.durationMinutes');
     expect(body).toContain("status: 'pending'");
     expect(body).toContain('confirmedAt: null');
-    // Re-validates existence of the slot before touching the booking, since it may no longer be open.
-    expect(body).toContain('Proposed date/time is no longer available');
-    expect(body).toContain('Proposed slot has already been booked');
+    const helper = bookings.slice(bookings.indexOf('private async claimRescheduleRange('));
+    expect(helper).toContain('isBooked: false');
+    expect(helper).toContain('coveringAvailability(');
+    expect(helper).toContain('this.claimAvailabilityRange(');
+    expect(helper).toContain('date/time is no longer available');
   });
 
   it('on reject, marks the proposal rejected and leaves the booking untouched', () => {
@@ -77,7 +80,7 @@ describe('Tasker-proposed reschedule, requiring customer approval', () => {
     const end = bookings.indexOf('private serializeRescheduleProposal(');
     const body = bookings.slice(start, end);
     const rejectIndex = body.indexOf('if (!dto.accept)');
-    const acceptSlotIndex = body.indexOf('this.repository.findOpenSlotsForDate(');
+    const acceptSlotIndex = body.indexOf('this.claimRescheduleRange(');
     expect(rejectIndex).toBeGreaterThan(-1);
     expect(acceptSlotIndex).toBeGreaterThan(rejectIndex);
     expect(body.slice(rejectIndex, acceptSlotIndex)).toContain("status: 'rejected'");

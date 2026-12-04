@@ -789,25 +789,7 @@ export class BookingsService {
       if (!['pending', 'confirmed'].includes(booking.status)) {
         throw new ConflictException('Only pending or confirmed bookings can be rescheduled');
       }
-      const slots = await this.repository.findOpenSlotsForDate(
-        booking.taskerId,
-        dto.date,
-        transaction,
-      );
-      const requested = parseTimeToMinutes(dto.time);
-      const slot = slots.find((item) => parseTimeToMinutes(item.startTime) === requested);
-      if (!slot || requested === null)
-        throw new ConflictException('Requested date/time is unavailable');
-      if (this.isPastSlotStart(dto.date, slot.startTime))
-        throw new ConflictException('Requested date/time is unavailable');
-      if (!(await this.repository.claimSlot(slot.id, transaction)))
-        throw new ConflictException('Requested slot has already been booked');
-      await transaction.userAvailability.updateMany({
-        where: { id: booking.availabilityId },
-        data: { isBooked: false },
-      });
-      const start = parseTimeToMinutes(slot.startTime) ?? 0;
-      const end = parseTimeToMinutes(slot.endTime) ?? start;
+      const slot = await this.claimRescheduleRange(transaction, booking, dto.date, dto.time, 'Requested');
       const row = await transaction.booking.update({
         where: { id: bookingId },
         data: {
@@ -815,7 +797,7 @@ export class BookingsService {
           bookingDate: dateOnlyToDate(dto.date),
           startTime: slot.startTime,
           endTime: slot.endTime,
-          estimatedDurationMinutes: Math.max(1, end - start),
+          estimatedDurationMinutes: slot.durationMinutes,
           rescheduledAt: new Date(),
           // Rescheduling always lands on an open listed slot.
           isCustomTime: false,
@@ -965,25 +947,13 @@ export class BookingsService {
       }
 
       const proposedDate = dateOnlyFromDate(existing.proposedDate);
-      const slots = await this.repository.findOpenSlotsForDate(
-        booking.taskerId,
-        proposedDate,
+      const slot = await this.claimRescheduleRange(
         transaction,
+        booking,
+        proposedDate,
+        existing.proposedTime,
+        'Proposed',
       );
-      const requested = parseTimeToMinutes(existing.proposedTime);
-      const slot = slots.find((item) => parseTimeToMinutes(item.startTime) === requested);
-      if (!slot || requested === null)
-        throw new ConflictException('Proposed date/time is no longer available');
-      if (this.isPastSlotStart(proposedDate, slot.startTime))
-        throw new ConflictException('Proposed date/time is no longer available');
-      if (!(await this.repository.claimSlot(slot.id, transaction)))
-        throw new ConflictException('Proposed slot has already been booked');
-      await transaction.userAvailability.updateMany({
-        where: { id: booking.availabilityId },
-        data: { isBooked: false },
-      });
-      const start = parseTimeToMinutes(slot.startTime) ?? 0;
-      const end = parseTimeToMinutes(slot.endTime) ?? start;
       await transaction.booking.update({
         where: { id: bookingId },
         data: {
@@ -991,7 +961,7 @@ export class BookingsService {
           bookingDate: dateOnlyToDate(proposedDate),
           startTime: slot.startTime,
           endTime: slot.endTime,
-          estimatedDurationMinutes: Math.max(1, end - start),
+          estimatedDurationMinutes: slot.durationMinutes,
           rescheduledAt: new Date(),
           // Rescheduling always lands on an open listed slot.
           isCustomTime: false,
@@ -3619,6 +3589,46 @@ export class BookingsService {
       throw new ConflictException('Requested date/time is unavailable');
     await this.assertTaskerTimeFree(db, taskerId, date, slot);
     return { tasker, service, option, taskerService, slot, isCustomTime: slot.id === null };
+  }
+
+  /**
+   * Moves a booking to `date`/`time` for the SAME length it was booked for:
+   * only that range is carved out of the Tasker's open hours (like book()),
+   * never the whole availability window, which would silently multiply the
+   * price (a 2 h job rescheduled into a 9:00-17:00 window became 8 h).
+   * The old slot is released first so a same-day move can reuse its time.
+   */
+  private async claimRescheduleRange(
+    transaction: Prisma.TransactionClient,
+    booking: { id: number; taskerId: number; availabilityId: number; startTime: string; endTime: string; estimatedDurationMinutes: number },
+    date: string,
+    time: string,
+    label: 'Requested' | 'Proposed',
+  ): Promise<{ id: number; startTime: string; endTime: string; durationMinutes: number }> {
+    const unavailable = () => new ConflictException(`${label} date/time is no longer available`);
+    const start = parseTimeToMinutes(time);
+    if (start === null) throw unavailable();
+    const booked =
+      (parseTimeToMinutes(booking.endTime) ?? 0) - (parseTimeToMinutes(booking.startTime) ?? 0);
+    const durationMinutes = Math.max(this.minimumBillableMinutes, booking.estimatedDurationMinutes || booked || 0);
+    const end = start + durationMinutes;
+    const range = { startTime: formatMinutesAs24Hour(start), endTime: formatMinutesAs24Hour(Math.min(end, 23 * 60 + 59)) };
+    if (end > 24 * 60 || this.isPastSlotStart(date, range.startTime)) throw unavailable();
+
+    const clash = await transaction.booking.findMany({
+      where: { taskerId: booking.taskerId, bookingDate: dateOnlyToDate(date), status: { in: ACTIVE }, id: { not: booking.id } },
+      select: { startTime: true, endTime: true },
+    });
+    if (clash.some((other) => rangesOverlap(other, range))) throw unavailable();
+
+    await transaction.userAvailability.updateMany({ where: { id: booking.availabilityId }, data: { isBooked: false } });
+    const availability = await transaction.userAvailability.findMany({
+      where: { userId: booking.taskerId, date: dateOnlyToDate(date), isBooked: false, isCustom: false },
+    });
+    const cover = coveringAvailability(availability, start, end);
+    if (!cover?.[0]) throw unavailable();
+    const id = await this.claimAvailabilityRange(transaction, booking.taskerId, date, { ...range, cover });
+    return { id, ...range, durationMinutes };
   }
 
   /**
