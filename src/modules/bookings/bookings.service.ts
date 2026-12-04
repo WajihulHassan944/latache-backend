@@ -578,7 +578,7 @@ export class BookingsService {
   private disputeFilingState(
     booking: Pick<
       UnifiedBookingWithRelations,
-      'status' | 'taskCompletedAt' | 'completionApprovedAt' | 'completionSubmittedAt' | 'complaints'
+      'status' | 'taskCompletedAt' | 'completionApprovedAt' | 'completionSubmittedAt' | 'complaints' | '_count'
     >,
     filingWindowHours: number,
     now = new Date(),
@@ -602,6 +602,8 @@ export class BookingsService {
       filingClosesAt: closesAt?.toISOString() ?? null,
       activeDisputeId: active?.id ?? null,
       activeDisputeStatus: active?.status ?? null,
+      /** Resolved/dismissed reports, so the booking can say one was already handled. */
+      closedDisputes: Math.max(0, booking._count.complaints - (active ? 1 : 0)),
     };
   }
 

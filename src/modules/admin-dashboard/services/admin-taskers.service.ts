@@ -287,7 +287,13 @@ export class AdminTaskersService {
           }
         : {
             ...(query.status ? { taskerProfile: { is: { status: query.status } } } : { taskerProfile: { isNot: null } }),
-            ...(query.onboardingStatus ? { onboardingStatus: query.onboardingStatus } : {}),
+            ...(query.onboardingStatus
+              ? { onboardingStatus: query.onboardingStatus }
+              : query.status === 'pending_approval'
+                ? // Same rule as the "Awaiting review" count: a profile that was
+                  // never submitted is an unfinished sign-up, not an application.
+                  { onboardingStatus: { in: ['submitted', 'pending_review'] } }
+                : {}),
           }),
       ...(query.isElite === undefined ? {} : { isElite: query.isElite }),
       ...(query.depositStatus === 'unpaid'
@@ -558,7 +564,7 @@ export class AdminTaskersService {
         bio: tasker.bio ?? '',
         yearsOfExperience: tasker.yearsOfExperience,
       },
-      deposit: { paid: (await this.deposits.approvalBlocker(taskerId)) === null },
+      deposit: await this.depositReviewState(taskerId),
       trustBadges: this.trustBadgesView(tasker.taskerProfile),
       availability: tasker.availability.map((slot) => ({
         id: String(slot.id),
@@ -896,6 +902,12 @@ export class AdminTaskersService {
       submittedAt: tasker.submittedAt?.toISOString() ?? null,
       joinedAt: tasker.createdAt.toISOString(),
     };
+  }
+
+  /** `required: false` means the deposit is switched off: "paid" would be misleading there. */
+  private async depositReviewState(taskerId: number): Promise<{ paid: boolean; required: boolean }> {
+    const { required } = await this.deposits.forTasker(taskerId);
+    return { paid: (await this.deposits.approvalBlocker(taskerId)) === null, required };
   }
 
   private trustBadgesView(
