@@ -73,6 +73,7 @@ export class BookingWorkVerificationService {
         throw new ConflictException('Front-door proof is immutable once submitted');
       }
       const now = new Date();
+      await this.assertPhotoNotReused(transaction, verified.publicId);
       await transaction.bookingWorkProof.create({
         data: {
           bookingId,
@@ -250,6 +251,7 @@ export class BookingWorkVerificationService {
           },
         });
       }
+      await this.assertPhotoNotReused(transaction, verified.publicId);
       await transaction.bookingWorkProof.create({
         data: {
           bookingId,
@@ -426,6 +428,14 @@ export class BookingWorkVerificationService {
       bytes: row.bytes,
       capturedAt: row.capturedAt.toISOString(),
     };
+  }
+
+  /** Each proof must be a fresh photo: a re-used upload would hit the unique publicId index as a 500. */
+  private async assertPhotoNotReused(transaction: Prisma.TransactionClient, publicId: string): Promise<void> {
+    const existing = await transaction.bookingWorkProof.findFirst({ where: { publicId }, select: { id: true } });
+    if (existing) {
+      throw new ConflictException('This photo was already used for another proof. Please take a new photo.');
+    }
   }
 
   private assertParticipant<T extends { customerId: number; taskerId: number }>(
