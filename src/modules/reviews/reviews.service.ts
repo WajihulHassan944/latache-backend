@@ -17,6 +17,7 @@ const REVIEW_INCLUDE = {
   reviewee: {
     select: { id: true, firstName: true, lastName: true, profilePicture: true },
   },
+  booking: { select: { service: { select: { name: true } } } },
 } satisfies Prisma.ReviewInclude;
 
 type ReviewRow = Prisma.ReviewGetPayload<{ include: typeof REVIEW_INCLUDE }>;
@@ -46,7 +47,7 @@ export class ReviewsService {
       ...(query.rating ? { rating: query.rating } : {}),
       ...(query.bookingId ? { bookingId: query.bookingId } : {}),
     };
-    const [rows, totalItems, aggregate] = await Promise.all([
+    const [rows, totalItems, aggregate, byStars] = await Promise.all([
       this.prisma.review.findMany({
         where,
         include: REVIEW_INCLUDE,
@@ -56,10 +57,17 @@ export class ReviewsService {
       }),
       this.prisma.review.count({ where }),
       this.prisma.review.aggregate({ where, _avg: { rating: true } }),
+      this.prisma.review.groupBy({ by: ['rating'], where, _count: { _all: true } }),
     ]);
+    const ratingBreakdown: Record<'1' | '2' | '3' | '4' | '5', number> = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+    for (const group of byStars) {
+      const key = String(group.rating) as keyof typeof ratingBreakdown;
+      if (key in ratingBreakdown) ratingBreakdown[key] = group._count._all;
+    }
     return {
       view,
       averageRating: Number(aggregate._avg.rating ?? 0),
+      ratingBreakdown,
       page,
       limit,
       totalItems,
@@ -196,6 +204,7 @@ export class ReviewsService {
     return {
       id: review.id,
       bookingId: String(review.bookingId),
+      serviceName: review.booking?.service?.name ?? null,
       rating: review.rating,
       comment: review.comment ?? '',
       author: this.person(review.reviewer, review.reviewerRole),
