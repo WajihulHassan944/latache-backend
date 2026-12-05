@@ -349,6 +349,8 @@ export function renderInvoicePdf(invoice: InvoiceDocument): Promise<Buffer> {
     const notes =
       isReceipt
         ? 'This is a receipt for the amount prepaid when the booking was confirmed. The final invoice is issued after the job for the time actually worked; any unused prepaid time is refunded to your original payment method.'
+        : isCredit && details.kind === 'deposit_credit_note'
+        ? `This credit note reverses invoice ${String(details.originalInvoiceNumber ?? '')} for your Tasker security deposit, which has been refunded to you in full.`
         : isCredit
         ? `This credit note reverses part or all of invoice ${String(details.originalInvoiceNumber ?? '')} for booking ${bookingRef(invoice.bookingId)}. The amount is returned to your original payment method or wallet.`
         : details.kind === 'late_cancellation'

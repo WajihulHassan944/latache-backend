@@ -279,6 +279,7 @@ export class TaskerDepositsService {
       } else {
         if (deposit.status !== DEPOSIT_STATUS.Paid) throw new ConflictException('Only a paid deposit can be refunded');
         row = await transaction.taskerDeposit.update({ where: { taskerId }, data: { status: DEPOSIT_STATUS.Refunded, refundedAt: now } });
+        await this.invoices.issueDepositCreditNote(row.id, transaction);
       }
       row = await transaction.taskerDeposit.update({
         where: { taskerId },
