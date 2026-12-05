@@ -50,7 +50,7 @@ export const PAYMENT_LABELS: Record<string, string> = {
   wallet: 'Latache wallet',
   cash: 'Cash (paid to Tasker)',
   cmi: 'Card (CMI)',
-  manual: 'Bank transfer',
+  manual: 'Paid to Latache (recorded manually)',
 };
 
 /** Brand artwork bundled with the build (nest-cli assets), loaded once. Missing files degrade to flat colors. */
