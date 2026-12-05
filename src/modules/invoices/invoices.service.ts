@@ -400,6 +400,74 @@ export class InvoicesService {
     );
   }
 
+  /**
+   * Credit note (CN-) for a refunded Tasker signup deposit, reversing its deposit receipt. Idempotent:
+   * one per deposit, keyed on (credit_note, taskerDepositId). Issues the missing receipt first so the
+   * credit note always has an original to point at.
+   */
+  async issueDepositCreditNote(depositId: string, transaction?: Prisma.TransactionClient): Promise<InvoiceRow | null> {
+    const client = transaction ?? this.prisma;
+    const existing = await client.invoice.findUnique({
+      where: { type_taskerDepositId: { type: INVOICE_TYPE.CreditNote, taskerDepositId: depositId } },
+    });
+    if (existing) return existing;
+    const deposit = await client.taskerDeposit.findUnique({
+      where: { id: depositId },
+      include: { tasker: { select: { id: true, firstName: true, lastName: true, email: true } } },
+    });
+    if (!deposit || deposit.status !== 'refunded') return null;
+    let original = await client.invoice.findUnique({
+      where: { type_taskerDepositId: { type: INVOICE_TYPE.TaskerDeposit, taskerDepositId: depositId } },
+    });
+    if (!original) {
+      // Paid before receipts existed: issue the receipt now, dated when it was paid.
+      const amount = num(deposit.amount);
+      original = await this.create(
+        {
+          type: INVOICE_TYPE.TaskerDeposit,
+          billedToId: deposit.taskerId,
+          taskerDepositId: deposit.id,
+          currency: deposit.currency,
+          subtotal: amount,
+          platformFee: 0,
+          taxAmount: 0,
+          discountAmount: 0,
+          total: amount,
+          paymentMethod: deposit.paymentMethod,
+          lines: [this.line('tasker_deposit', 'Tasker signup security deposit (refundable)', amount)],
+          buyer: { id: deposit.tasker.id, name: this.fullName(deposit.tasker), email: deposit.tasker.email },
+          issuedAt: deposit.paidAt ?? new Date(),
+        },
+        { type: INVOICE_TYPE.TaskerDeposit, taskerDepositId: deposit.id },
+        transaction,
+      );
+    }
+    const credited = num(original.total);
+    const row = await this.create(
+      {
+        type: INVOICE_TYPE.CreditNote,
+        numberPrefix: 'CN',
+        billedToId: deposit.taskerId,
+        taskerDepositId: deposit.id,
+        currency: original.currency,
+        subtotal: credited,
+        platformFee: 0,
+        taxAmount: 0,
+        discountAmount: 0,
+        total: credited,
+        paymentMethod: original.paymentMethod,
+        lines: [this.line('deposit_refund', `Refund of Tasker security deposit, invoice ${original.number}`, credited)],
+        details: { kind: 'deposit_credit_note', originalInvoiceNumber: original.number },
+        buyer: original.buyer as Record<string, unknown>,
+        issuedAt: deposit.refundedAt ?? new Date(),
+      },
+      { type: INVOICE_TYPE.CreditNote, taskerDepositId: deposit.id },
+      transaction,
+    );
+    // No email template for credit notes yet: mark as delivered so the email sweep skips it.
+    return client.invoice.update({ where: { id: row.id }, data: { emailedAt: new Date() } });
+  }
+
   /** Background sweep (and on-read catch-up): invoice every settled completed booking that has none yet. */
   async issuePending(filter: Prisma.BookingWhereInput = {}, limit = 200): Promise<number> {
     const due = await this.prisma.booking.findMany({
@@ -430,6 +498,22 @@ export class InvoicesService {
         if (await this.issueCreditNote(row.id)) issued += 1;
       } catch (error) {
         this.logger.error(`Credit note for booking ${row.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    // Refunded Tasker deposits without a credit note (refunds recorded before credit notes existed).
+    if (!Object.keys(filter).length || 'taskerId' in filter) {
+      const taskerId = (filter as { taskerId?: number }).taskerId;
+      const refundedDeposits = await this.prisma.taskerDeposit.findMany({
+        where: { status: 'refunded', ...(taskerId ? { taskerId } : {}), invoices: { none: { type: INVOICE_TYPE.CreditNote } } },
+        select: { id: true },
+        take: limit,
+      });
+      for (const deposit of refundedDeposits) {
+        try {
+          if (await this.issueDepositCreditNote(deposit.id)) issued += 1;
+        } catch (error) {
+          this.logger.error(`Credit note for deposit ${deposit.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     }
     const receiptsDue = await this.prisma.booking.findMany({
