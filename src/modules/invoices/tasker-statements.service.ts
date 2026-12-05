@@ -74,7 +74,7 @@ export class TaskerStatementsService {
     if (!tasker) throw new NotFoundException('Tasker not found');
 
     const inMonth = { gte: from, lt: to };
-    const [earnings, payouts, movements, walletBefore, walletEnd, payableBefore, payableEnd, payableEntries, wallet] = await Promise.all([
+    const [earnings, payouts, movements, walletBefore, walletEnd, payableBefore, payableEnd, payableEntries, wallet, cashJobs] = await Promise.all([
       this.prisma.taskerEarning.findMany({
         where: { taskerId, createdAt: inMonth },
         include: {
@@ -96,9 +96,25 @@ export class TaskerStatementsService {
       this.prisma.taskerPlatformLedgerEntry.aggregate({ where: { taskerId, createdAt: { lt: to } }, _sum: { payableDelta: true } }),
       this.prisma.taskerPlatformLedgerEntry.findMany({ where: { taskerId, createdAt: inMonth }, select: { payableDelta: true } }),
       this.prisma.taskerWallet.findUnique({ where: { taskerId }, select: { currency: true } }),
+      // Cash jobs never create TaskerEarning rows (the Tasker is paid on site), so a cash-only month showed 0 jobs.
+      this.prisma.booking.findMany({
+        where: { taskerId, status: 'completed', paymentStatus: 'cash_confirmed', paidAt: inMonth },
+        select: {
+          id: true,
+          bookingDate: true,
+          paidAt: true,
+          serviceAmount: true,
+          platformFeeAmount: true,
+          tipAmount: true,
+          paymentCurrency: true,
+          service: { select: { name: true } },
+          customer: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: { paidAt: 'asc' },
+      }),
     ]);
 
-    const earningRows = earnings.map((row) => ({
+    const cardEarningRows = earnings.map((row) => ({
       date: (row.booking?.bookingDate ?? row.createdAt).toISOString().slice(0, 10),
       bookingId: String(row.bookingId),
       service: row.booking?.service.name ?? '',
@@ -110,7 +126,28 @@ export class TaskerStatementsService {
       net: r2(num(row.taskerNetAmount) - num(row.reversedAmount)),
       status: row.status,
     }));
-    const sum = (values: number[]) => r2(values.reduce((a, b) => a + b, 0));
+    const earnedBookingIds = new Set(earnings.map((row) => String(row.bookingId)));
+    const cashRows = cashJobs
+      .filter((b) => !earnedBookingIds.has(String(b.id)))
+      .map((b) => {
+        const gross = num(b.serviceAmount);
+        const commission = num(b.platformFeeAmount);
+        const tip = num(b.tipAmount);
+        return {
+          date: (b.bookingDate ?? b.paidAt ?? new Date()).toISOString().slice(0, 10),
+          bookingId: String(b.id),
+          service: b.service?.name ?? '',
+          customer: who(b.customer),
+          paymentSource: 'cash',
+          gross,
+          commission,
+          tip,
+          net: r2(gross + tip - commission),
+          status: 'cash_collected',
+        };
+      });
+    const earningRows = [...cardEarningRows, ...cashRows].sort((a, b) => a.date.localeCompare(b.date));
+    const sum =(values: number[]) => r2(values.reduce((a, b) => a + b, 0));
     const charged = payableEntries.filter((e) => num(e.payableDelta) > 0).map((e) => num(e.payableDelta));
     const settled = payableEntries.filter((e) => num(e.payableDelta) < 0).map((e) => -num(e.payableDelta));
 
