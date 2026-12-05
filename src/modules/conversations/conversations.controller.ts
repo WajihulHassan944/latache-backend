@@ -211,6 +211,13 @@ export class ConversationsController {
     return this.conversations.rejectCall(user, params.bookingId, params.callId, dto.reason);
   }
 
+  @Get(':conversationId/participant')
+  @ApiParam({ name: 'conversationId', required: true, type: String, description: 'Conversation ID.' })
+  @ApiOperation({ summary: "The other participant's profile card: rating, member since, city, bookings together" })
+  participant(@CurrentUser() user: User, @Param() params: ConversationIdParamDto) {
+    return this.conversations.participantProfile(user, params.conversationId);
+  }
+
   @Get(':conversationId')
   @ApiParam({ name: 'conversationId', required: true, type: String, description: 'Conversation ID.' })
   @ApiOperation({ summary: 'Get one conversation relationship summary' })

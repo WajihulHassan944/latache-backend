@@ -3958,6 +3958,25 @@ export class BookingsService {
         complaints: booking._count.complaints,
         reviews: booking._count.reviews,
       },
+      // Every step's timestamp, for the customer/Tasker booking timeline
+      // (same shape as the admin booking detail's lifecycle).
+      lifecycle: {
+        requestedAt: booking.createdAt.toISOString(),
+        confirmedAt: booking.confirmedAt?.toISOString() ?? null,
+        paidAt: booking.capturedAt?.toISOString() ?? null,
+        enRouteAt: booking.enRouteAt?.toISOString() ?? null,
+        arrivedAt: booking.arrivedAt?.toISOString() ?? null,
+        taskStartedAt: booking.taskStartedAt?.toISOString() ?? null,
+        completionSubmittedAt: booking.completionSubmittedAt?.toISOString() ?? null,
+        completionApprovedAt: booking.completionApprovedAt?.toISOString() ?? null,
+        completionApprovedByRole: booking.completionApprovedByRole,
+        completionAutoApprovedAt: booking.completionAutoApprovedAt?.toISOString() ?? null,
+        taskCompletedAt: booking.taskCompletedAt?.toISOString() ?? null,
+        rescheduledAt: booking.rescheduledAt?.toISOString() ?? null,
+        cancelledAt: booking.cancelledAt?.toISOString() ?? null,
+        cancelledByRole: booking.cancelledByRole,
+        cancellationReason: booking.cancellationReason,
+      },
       paymentDueAt:
         booking.status === 'awaiting_payment' ? (booking.paymentDueAt?.toISOString() ?? null) : null,
       cancelledByRole: booking.status === 'cancelled' ? booking.cancelledByRole : null,

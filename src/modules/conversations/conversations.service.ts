@@ -240,6 +240,43 @@ export class ConversationsService {
     );
   }
 
+  /**
+   * The other participant's profile card for the chat "View profile" dialog
+   * (client doc 29): rating they received in their role, member since, city,
+   * and how the bookings between this pair went. Participants only.
+   */
+  async participantProfile(user: User, conversationId: string) {
+    const conversation = await this.requireParticipantConversation(user, conversationId, false);
+    const viewerIsCustomer = conversation.customerId === user.id;
+    const otherId = viewerIsCustomer ? conversation.taskerId : conversation.customerId;
+    const otherRole = viewerIsCustomer ? 'tasker' : 'customer';
+    const [other, rating, statuses, lastBooking] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: otherId }, select: { createdAt: true, serviceAreaCity: true } }),
+      this.prisma.review.aggregate({
+        where: { revieweeId: otherId, revieweeRole: otherRole, moderationStatus: 'visible' },
+        _avg: { rating: true },
+        _count: { _all: true },
+      }),
+      this.prisma.booking.groupBy({ by: ['status'], where: { conversationId }, _count: { _all: true } }),
+      this.prisma.booking.findFirst({
+        where: { conversationId, locationCity: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        select: { locationCity: true },
+      }),
+    ]);
+    const count = (status: string) => statuses.find((row) => row.status === status)?._count._all ?? 0;
+    const total = statuses.reduce((sum, row) => sum + row._count._all, 0);
+    return {
+      userId: String(otherId),
+      role: otherRole,
+      memberSince: other?.createdAt.toISOString() ?? null,
+      city: (otherRole === 'tasker' ? other?.serviceAreaCity : null) ?? lastBooking?.locationCity ?? null,
+      rating: rating._count._all > 0 ? Math.round((rating._avg.rating ?? 0) * 10) / 10 : null,
+      reviewsCount: rating._count._all,
+      together: { total, completed: count('completed'), cancelled: count('cancelled') + count('rejected') },
+    };
+  }
+
   async summaryWithUser(user: User, otherUserId: number): Promise<ConversationView> {
     const pair = await this.resolveOtherUserRole(user, otherUserId);
     const conversation = await this.prisma.conversation.findUnique({
