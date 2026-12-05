@@ -977,8 +977,13 @@ export class PlatformSettingsService {
         this.prisma.booking.count({
           where: {
             OR: [
-              { status: { in: ['pending', 'confirmed', 'en_route', 'arrived', 'in_progress', 'awaiting_customer_approval'] } },
-              { paymentStatus: { in: ['ready', 'processing', 'requires_action', 'on_hold_dispute', 'cash_confirmation_required'] } },
+              { status: { in: ['pending', 'awaiting_payment', 'confirmed', 'en_route', 'arrived', 'in_progress', 'awaiting_customer_approval'] } },
+              {
+                paymentStatus: { in: ['ready', 'processing', 'requires_action', 'on_hold_dispute', 'cash_confirmation_required'] },
+                // Cancellation leaves an uncharged booking at 'ready' (there is no voided status), and no
+                // money moves for it, so it must not block the switch forever.
+                NOT: { status: { in: ['cancelled', 'expired', 'rejected'] }, paymentStatus: 'ready' },
+              },
             ],
           },
         }),
