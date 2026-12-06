@@ -51,7 +51,7 @@ type TaskerBookingWithRelations = Prisma.BookingGetPayload<{
         phoneNumber: true;
       };
     };
-    service: { select: { id: true; name: true; slug: true; icon: true } };
+    service: { select: { id: true; name: true; slug: true; icon: true; imageUrl: true } };
     workSession: true;
     extensionRequests: {
       select: { id: true; requestedByRole: true; minutes: true; note: true; status: true; createdAt: true };
@@ -887,7 +887,7 @@ export class TaskerTasksService {
           phoneNumber: true,
         },
       },
-      service: { select: { id: true, name: true, slug: true, icon: true } },
+      service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
       workSession: true,
       extensionRequests: {
         where: { status: 'pending' },
@@ -1000,6 +1000,7 @@ export class TaskerTasksService {
         slug: booking.service.slug ?? '',
         name: serviceName,
         icon: booking.service.icon ?? '',
+        imageUrl: booking.service.imageUrl ?? '',
       },
       customer: {
         id: String(booking.customer.id),

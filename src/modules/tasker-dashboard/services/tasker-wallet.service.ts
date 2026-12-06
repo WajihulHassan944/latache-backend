@@ -197,7 +197,7 @@ export class TaskerWalletService {
               customer: {
                 select: { id: true, firstName: true, lastName: true, profilePicture: true },
               },
-              service: { select: { id: true, name: true, slug: true, icon: true } },
+              service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
             },
           },
         },
@@ -242,7 +242,7 @@ export class TaskerWalletService {
             customer: {
               select: { id: true, firstName: true, lastName: true, profilePicture: true },
             },
-            service: { select: { id: true, name: true, slug: true, icon: true } },
+            service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
           },
         },
       },
@@ -260,7 +260,7 @@ export class TaskerWalletService {
         paymentCurrency: true,
         updatedAt: true,
         customer: { select: { id: true, firstName: true, lastName: true, profilePicture: true } },
-        service: { select: { id: true, name: true, slug: true, icon: true } },
+        service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
       },
       orderBy: { updatedAt: 'desc' },
       take,
@@ -297,6 +297,7 @@ export class TaskerWalletService {
           slug: job.service.slug ?? '',
           name: nameMap.get(job.service.id) ?? job.service.name ?? '',
           icon: job.service.icon ?? '',
+          imageUrl: job.service.imageUrl ?? '',
         },
       },
       createdAt: job.updatedAt.toISOString(),
@@ -979,6 +980,7 @@ export class TaskerWalletService {
         name: string | null;
         slug: string | null;
         icon: string | null;
+        imageUrl: string | null;
       };
     } | null;
   }, resolvedServiceName: string | null): WalletTransactionView {
@@ -1005,6 +1007,7 @@ export class TaskerWalletService {
               slug: entry.booking.service.slug ?? '',
               name: resolvedServiceName ?? '',
               icon: entry.booking.service.icon ?? '',
+              imageUrl: entry.booking.service.imageUrl ?? '',
             },
           }
         : null,

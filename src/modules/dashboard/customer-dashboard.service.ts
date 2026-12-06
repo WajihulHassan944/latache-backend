@@ -68,7 +68,7 @@ export class CustomerDashboardService {
               rating: true,
             },
           },
-          service: { select: { id: true, name: true, slug: true, icon: true } },
+          service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
         },
         orderBy: [{ bookingDate: 'asc' }, { startTime: 'asc' }],
       }),
@@ -78,7 +78,7 @@ export class CustomerDashboardService {
         where: { customerId },
         include: {
           tasker: { select: { id: true, firstName: true, lastName: true, profilePicture: true } },
-          service: { select: { id: true, name: true, slug: true, icon: true } },
+          service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
         },
         orderBy: { updatedAt: 'desc' },
         take: 5,
@@ -126,7 +126,7 @@ export class CustomerDashboardService {
             date: dateOnlyFromDate(booking.bookingDate),
             startTime: booking.startTime,
             endTime: booking.endTime,
-            service: booking.service,
+            service: { ...booking.service, imageUrl: booking.service.imageUrl ?? '' },
             tasker: {
               id: String(booking.tasker.id),
               name: `${booking.tasker.firstName ?? ''} ${booking.tasker.lastName ?? ''}`.trim(),
@@ -162,7 +162,7 @@ export class CustomerDashboardService {
         status: booking.status,
         date: dateOnlyFromDate(booking.bookingDate),
         startTime: booking.startTime,
-        service: booking.service,
+        service: { ...booking.service, imageUrl: booking.service.imageUrl ?? '' },
         tasker: {
           id: String(booking.tasker.id),
           name: `${booking.tasker.firstName ?? ''} ${booking.tasker.lastName ?? ''}`.trim(),

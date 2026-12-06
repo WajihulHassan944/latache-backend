@@ -74,7 +74,7 @@ type PersonRow = {
 type BookingSummaryRow = {
   id: number;
   status: string;
-  service: { id: number; name: string | null; slug: string | null; icon: string | null };
+  service: { id: number; name: string | null; slug: string | null; icon: string | null; imageUrl: string | null };
   serviceOption: { id: number; name: string; slug: string } | null;
   bookingDate: Date;
   startTime: string;
@@ -644,7 +644,7 @@ export class ConversationsService {
     const bookings = await this.prisma.booking.findMany({
       where: { conversationId: { in: conversationIds } },
       include: {
-        service: { select: { id: true, name: true, slug: true, icon: true } },
+        service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
         serviceOption: { select: { id: true, name: true, slug: true } },
         rescheduleProposals: {
           where: { status: 'pending' },
@@ -775,12 +775,13 @@ export class ConversationsService {
     return this.personSummary(person, isCustomer ? 'tasker' : 'customer');
   }
 
-  private service(service: { id: number; name: string | null; slug: string | null; icon: string | null }) {
+  private service(service: { id: number; name: string | null; slug: string | null; icon: string | null; imageUrl: string | null }) {
     return {
       id: String(service.id),
       slug: service.slug ?? '',
       name: service.name ?? '',
       icon: service.icon ?? '',
+      imageUrl: service.imageUrl ?? '',
     };
   }
 

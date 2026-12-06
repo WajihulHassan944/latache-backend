@@ -44,7 +44,8 @@ interface TaskerListRow {
   planBadge: string | null;
   tagline: string | null;
   coverPhoto: string | null;
-  skillSummary: Array<{ slug: string | null; icon: string | null; name: string | null; yearsOfExperience: number | null }> | null;
+  serviceImageUrl: string | null;
+  skillSummary: Array<{ slug: string | null; icon: string | null; imageUrl: string | null; name: string | null; yearsOfExperience: number | null }> | null;
   trustBadges: unknown;
   trustBadgesOverride: unknown;
 }
@@ -245,14 +246,14 @@ export class TaskersRepository {
       : Prisma.sql``;
     const representative = query.serviceSlug
       ? Prisma.sql`
-          SELECT us."userId", us."hourlyRate", s."slug" AS "serviceSlug"
+          SELECT us."userId", us."hourlyRate", s."slug" AS "serviceSlug", s."imageUrl" AS "serviceImageUrl"
           FROM "UserServices" us
           INNER JOIN "Services" s ON s."id" = us."serviceId"
           ${representativeWhere}
         `
       : Prisma.sql`
           SELECT DISTINCT ON (us."userId")
-            us."userId", us."hourlyRate", s."slug" AS "serviceSlug"
+            us."userId", us."hourlyRate", s."slug" AS "serviceSlug", s."imageUrl" AS "serviceImageUrl"
           FROM "UserServices" us
           INNER JOIN "Services" s ON s."id" = us."serviceId"
           ${representativeWhere}
@@ -277,6 +278,7 @@ export class TaskersRepository {
             SELECT COALESCE(json_agg(json_build_object(
               'slug', sk_s."slug",
               'icon', sk_s."icon",
+              'imageUrl', sk_s."imageUrl",
               'name', COALESCE(sk_t."name", sk_s."name"),
               'yearsOfExperience', sk_us."yearsOfExperience"
             ) ORDER BY sk_us."yearsOfExperience" DESC NULLS LAST, sk_us."id" ASC), '[]'::json)
@@ -286,7 +288,7 @@ export class TaskersRepository {
             WHERE sk_us."userId" = u."id"
           ) AS "skillSummary",
           tpb."trustBadges", tpb."trustBadgesOverride",
-          representative."hourlyRate", representative."serviceSlug",
+          representative."hourlyRate", representative."serviceSlug", representative."serviceImageUrl",
           ${distanceExpr} AS "distanceKm",
           COALESCE(et."rank", 0)::int AS "eliteRank",
           CASE WHEN EXISTS (
@@ -352,6 +354,7 @@ export class TaskersRepository {
         yearsOfExperience: row.yearsOfExperience,
         vehicles: row.vehicles || [],
         serviceSlug: row.serviceSlug ?? '',
+        serviceImageUrl: row.serviceImageUrl ?? '',
         workImages: row.workImages || [],
         isElite: row.isElite,
         eliteTier: row.eliteTierCode ? { code: row.eliteTierCode, rank: row.eliteRank } : null,
@@ -362,6 +365,7 @@ export class TaskersRepository {
         topSkills: (row.skillSummary ?? []).slice(0, 2).map((skill) => ({
           slug: skill.slug ?? '',
           icon: skill.icon ?? '',
+          imageUrl: skill.imageUrl ?? '',
           name: skill.name ?? '',
           yearsOfExperience: skill.yearsOfExperience,
         })),
@@ -431,6 +435,8 @@ export class TaskersRepository {
       ? (pricedServices.find((entry) => entry.service.slug === serviceSlug) ?? cheapest)
       : cheapest;
 
+    const nextAvailable = await this.nextAvailableByTaskerId([user.id]);
+
     return {
       id: user.id.toString(),
       name: `${user.firstName || ''} ${user.lastName || ''}`.trim(),
@@ -443,6 +449,8 @@ export class TaskersRepository {
       yearsOfExperience: user.yearsOfExperience,
       vehicles: user.vehicles,
       serviceSlug: primary.service.slug ?? '',
+      serviceImageUrl: primary.service.imageUrl ?? '',
+      nextAvailable: nextAvailable.get(user.id) ?? null,
       services: pricedServices.map((entry) => ({
         id: entry.service.id.toString(),
         name:
@@ -451,6 +459,7 @@ export class TaskersRepository {
           '',
         slug: entry.service.slug ?? '',
         icon: entry.service.icon ?? '',
+        imageUrl: entry.service.imageUrl ?? '',
         hourlyRate: Number(entry.hourlyRate),
         yearsOfExperience: entry.yearsOfExperience,
         description: entry.description ?? '',

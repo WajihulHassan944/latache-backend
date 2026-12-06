@@ -12,6 +12,8 @@ import {
   ArrayMaxSize,
   IsArray,
   ValidateNested,
+  Matches,
+  MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { SERVICE_ICON_VALUES } from '../../../common/constants/service-icon.constant';
@@ -110,6 +112,18 @@ export class CreateServiceDto {
   @IsString()
   @IsIn(SERVICE_ICON_VALUES)
   icon!: string;
+
+  @ApiPropertyOptional({
+    example: 'https://res.cloudinary.com/demo/image/upload/service-images/cleaning.webp',
+    description: 'Cloudinary photo shown for this service in the apps; empty string removes it.',
+    maxLength: 1000,
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/, { message: 'imageUrl must be an uploaded image URL' })
+  @MaxLength(1000)
+  imageUrl?: string;
 
   @ApiPropertyOptional({ example: 'Home Services', description: 'Optional free-text catalogue category label.' })
   @IsOptional()
@@ -214,6 +228,18 @@ export class UpdateServiceDto {
   @IsString()
   @IsIn(SERVICE_ICON_VALUES)
   icon?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://res.cloudinary.com/demo/image/upload/service-images/cleaning.webp',
+    description: 'Cloudinary photo shown for this service in the apps; empty string removes it.',
+    maxLength: 1000,
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/, { message: 'imageUrl must be an uploaded image URL' })
+  @MaxLength(1000)
+  imageUrl?: string;
 
   @ApiPropertyOptional({ example: 'Home Services', description: 'Optional free-text catalogue category label.' })
   @IsOptional()

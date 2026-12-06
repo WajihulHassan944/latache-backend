@@ -110,6 +110,7 @@ export class TaskerProfileService {
         ...(dto.workImages !== undefined ? { workImages: dto.workImages } : {}),
         ...(dto.tagline !== undefined ? { tagline: dto.tagline || null } : {}),
         ...(dto.aboutMe !== undefined ? { aboutMe: dto.aboutMe || null } : {}),
+        ...(dto.coverPhoto !== undefined ? { coverPhoto: dto.coverPhoto || null } : {}),
       },
     });
     return this.businessView(updated, await this.listSkills(taskerId, locale));
@@ -567,6 +568,7 @@ export class TaskerProfileService {
       workImages: string[] | null;
       tagline?: string | null;
       aboutMe?: string | null;
+      coverPhoto?: string | null;
     },
     skills: TaskerSkillView[],
   ): TaskerBusinessProfileView {
@@ -585,6 +587,7 @@ export class TaskerProfileService {
       workImages: user.workImages ?? [],
       tagline: user.tagline ?? '',
       aboutMe: user.aboutMe ?? '',
+      coverPhoto: user.coverPhoto ?? '',
     };
   }
 

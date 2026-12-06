@@ -327,6 +327,14 @@ export class UpdateTaskerBusinessProfileDto {
   @IsString()
   @MaxLength(1000)
   aboutMe?: string;
+
+  @ApiPropertyOptional({ description: 'Cover photo Cloudinary URL; empty string removes it.', maxLength: 1000 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/, { message: 'coverPhoto must be an uploaded image URL' })
+  @MaxLength(1000)
+  coverPhoto?: string;
 }
 
 export class ActivateTaskerSkillDto {

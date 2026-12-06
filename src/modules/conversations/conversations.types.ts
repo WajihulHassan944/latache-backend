@@ -45,6 +45,7 @@ export interface BookingSummaryView {
     slug: string;
     name: string;
     icon: string;
+    imageUrl: string;
   };
   serviceOption: {
     id: string;

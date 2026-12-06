@@ -26,6 +26,7 @@ export interface ServiceResponse {
   scope: string[];
   tools: string[];
   icon: string;
+  imageUrl: string;
   slug: string | null;
   category: string | null;
   isActive: boolean;
@@ -187,6 +188,7 @@ export class ServicesService {
           tools: this.normalizeBulletList(dto.tools),
           slug,
           icon: dto.icon,
+          imageUrl: dto.imageUrl || null,
           category: dto.category ?? null,
           isActive: dto.isActive ?? true,
           sortOrder: dto.sortOrder ?? 0,
@@ -269,6 +271,7 @@ export class ServicesService {
             ? { tools: dto.tools !== undefined ? this.normalizeBulletList(dto.tools) : english?.tools }
             : {}),
           ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
+          ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl || null } : {}),
           ...(dto.category !== undefined ? { category: dto.category } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
           ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
@@ -556,6 +559,7 @@ export class ServicesService {
       scope: selected.translation?.scope ?? service.scope,
       tools: selected.translation?.tools ?? service.tools,
       icon: service.icon ?? '',
+      imageUrl: service.imageUrl ?? '',
       slug: service.slug,
       category: service.category,
       isActive: service.isActive,
@@ -578,6 +582,7 @@ export class ServicesService {
       scope: service.scope,
       tools: service.tools,
       icon: service.icon ?? '',
+      imageUrl: service.imageUrl ?? '',
       slug: service.slug,
       category: service.category,
       isActive: service.isActive,

@@ -118,7 +118,7 @@ export class PublicProfileDto {
   @ApiProperty({ description: 'Cloudinary secure URL of the profile photo (folder tasker-profiles). Required.' })
   @IsString()
   @Matches(/^https:\/\/res\.cloudinary\.com\//, { message: 'profilePhoto must be an uploaded image URL' })
-  @MaxLength(255)
+  @MaxLength(2048)
   profilePhoto!: string;
 
   @ApiPropertyOptional({ description: 'Cloudinary secure URL of the optional cover photo.' })

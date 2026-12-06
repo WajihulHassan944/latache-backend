@@ -155,7 +155,7 @@ const PARTICIPANT_DISPUTE_INCLUDE = {
       bookingDate: true,
       startTime: true,
       endTime: true,
-      service: { select: { id: true, name: true, slug: true, icon: true } },
+      service: { select: { id: true, name: true, slug: true, icon: true, imageUrl: true } },
     },
   },
   evidenceRequests: { orderBy: { createdAt: 'desc' as const } },
@@ -335,6 +335,8 @@ export class BookingsService {
     const paymentSource = dto.paymentSource ?? null;
     const stripePaymentMethodId =
       paymentSource === PAYMENT_SOURCE.Stripe ? (dto.stripePaymentMethodId ?? null) : null;
+    // Read outside the transaction: only used for the notification's respondBy.
+    const { pendingMinutes } = await this.platformSettings.bookingPendingExpiryPolicy();
 
     try {
       const booking = await this.prisma.$transaction(async (transaction) => {
@@ -446,6 +448,9 @@ export class BookingsService {
         if (dto.customTimeRequestId) {
           await this.customTimeRequests.markFulfilled(dto.customTimeRequestId, created.id, transaction);
         }
+        // The deadline travels with the notification (and its push data) so the
+        // Tasker app can show the "Respond in …" countdown without another request.
+        const respondBy = new Date(created.createdAt.getTime() + pendingMinutes * 60_000).toISOString();
         await this.notifications.create(
           context.tasker.id,
           {
@@ -457,6 +462,7 @@ export class BookingsService {
               : `A customer requested ${context.service.name ?? 'a service'} for ${dto.date} at ${context.slot.startTime}.`,
             entityType: 'booking',
             entityId: String(created.id),
+            metadata: { bookingId: String(created.id), respondBy, isCustomTime: context.isCustomTime },
           },
           transaction,
         );
@@ -562,9 +568,20 @@ export class BookingsService {
       locale,
     );
     const disputePolicy = await this.disputes.policy();
+    // Same deadline as the list, so a request opened on its own (e.g. from a push)
+    // can still show the "Respond in …" countdown.
+    const pendingMinutes =
+      booking.status === 'pending'
+        ? (await this.platformSettings.bookingPendingExpiryPolicy()).pendingMinutes
+        : 0;
     return {
       ...this.serialize(booking, user.id, serviceName),
       disputeFiling: this.disputeFilingState(booking, disputePolicy.filingWindowHours),
+      requestedAt: booking.createdAt.toISOString(),
+      respondBy:
+        booking.status === 'pending'
+          ? new Date(booking.createdAt.getTime() + pendingMinutes * 60_000).toISOString()
+          : null,
     };
   }
 
@@ -3322,6 +3339,7 @@ export class BookingsService {
           name: serviceName,
           slug: row.booking.service.slug,
           icon: row.booking.service.icon ?? '',
+          imageUrl: row.booking.service.imageUrl ?? '',
         },
       },
       category: row.category,
@@ -3874,6 +3892,7 @@ export class BookingsService {
         name: serviceName,
         slug: booking.service.slug,
         icon: booking.service.icon ?? '',
+        imageUrl: booking.service.imageUrl ?? '',
       },
       serviceOption: booking.serviceOption
         ? {

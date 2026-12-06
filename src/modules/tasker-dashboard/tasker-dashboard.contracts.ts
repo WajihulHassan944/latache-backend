@@ -23,6 +23,7 @@ export interface ServiceSummaryView {
   slug: string;
   name: string;
   icon: string;
+  imageUrl: string;
 }
 
 export interface TaskActionView {
@@ -186,6 +187,7 @@ export interface TaskerBusinessProfileView {
   workImages: string[];
   tagline: string;
   aboutMe: string;
+  coverPhoto: string;
 }
 
 export interface PayoutCapabilityView {
