@@ -246,6 +246,7 @@ interface AdminWelcomeCopy {
   password: string;
   role: string;
   instruction: string;
+  signIn: string;
   preheader: string;
   securityTitle: string;
   securityBody: string;
@@ -261,6 +262,7 @@ const adminWelcomeCopy: Record<EmailLocale, AdminWelcomeCopy> = {
     password: 'Temporary password',
     role: 'Role',
     instruction: 'Sign in and change the temporary password immediately.',
+    signIn: 'Sign in to the admin panel',
     preheader: 'Your Latache administrator account is ready.',
     securityTitle: 'Protect your administrator account.',
     securityBody: 'Change the temporary password after first sign-in and never share it.',
@@ -274,6 +276,7 @@ const adminWelcomeCopy: Record<EmailLocale, AdminWelcomeCopy> = {
     password: 'كلمة المرور المؤقتة',
     role: 'الدور',
     instruction: 'سجّل الدخول وغيّر كلمة المرور المؤقتة فوراً.',
+    signIn: 'الدخول إلى لوحة الإدارة',
     preheader: 'حساب مسؤول Latache الخاص بك جاهز.',
     securityTitle: 'احمِ حساب المسؤول الخاص بك.',
     securityBody: 'غيّر كلمة المرور المؤقتة بعد أول تسجيل دخول ولا تشاركها.',
@@ -287,6 +290,7 @@ const adminWelcomeCopy: Record<EmailLocale, AdminWelcomeCopy> = {
     password: 'الموط باس المؤقت',
     role: 'الدور',
     instruction: 'دخل للحساب وبدّل الموط باس المؤقت دغيا.',
+    signIn: 'دخل للوحة الإدارة',
     preheader: 'حساب الأدمن ديالك فـ Latache واجد.',
     securityTitle: 'حافظ على حساب الأدمن ديالك.',
     securityBody: 'بدّل الموط باس المؤقت من بعد أول دخول وماتشاركو مع حتى واحد.',
@@ -300,6 +304,7 @@ const adminWelcomeCopy: Record<EmailLocale, AdminWelcomeCopy> = {
     password: 'Mot de passe temporaire',
     role: 'Rôle',
     instruction: 'Connectez-vous et changez immédiatement le mot de passe temporaire.',
+    signIn: "Se connecter à l'espace admin",
     preheader: 'Votre compte administrateur Latache est prêt.',
     securityTitle: 'Protégez votre compte administrateur.',
     securityBody: 'Changez le mot de passe temporaire dès la première connexion et ne le partagez jamais.',
@@ -313,11 +318,20 @@ const adminWelcomeCopy: Record<EmailLocale, AdminWelcomeCopy> = {
     password: 'Contraseña temporal',
     role: 'Rol',
     instruction: 'Inicia sesión y cambia la contraseña temporal de inmediato.',
+    signIn: 'Entrar al panel de administración',
     preheader: 'Tu cuenta de administrador de Latache está lista.',
     securityTitle: 'Protege tu cuenta de administrador.',
     securityBody: 'Cambia la contraseña temporal después de tu primer inicio de sesión y nunca la compartas.',
   },
 };
+
+/** "support_admin" -> "Support Admin" (role codes are lower_snake_case). */
+const adminRoleLabel = (code: string): string =>
+  code
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
 
 export const adminWelcomeTemplate = (params: {
   name: string;
@@ -328,6 +342,8 @@ export const adminWelcomeTemplate = (params: {
 }): string => {
   const locale = normalizeEmailLocale(params.locale);
   const copy = adminWelcomeCopy[locale];
+  const base = (process.env.WEB_APP_URL ?? 'https://xn--latche-yta.com').replace(/\/+$/, '');
+  const loginUrl = `${base}/${locale}/admin/login`;
   const credentialRow = (label: string, value: string): string =>
     `<tr><td style="padding:9px 12px;color:#8c551f;font-weight:bold">${label}</td><td dir="ltr" style="padding:9px 12px;color:#4b2112;text-align:left;word-break:break-word">${escapeHtml(value)}</td></tr>`;
   return latacheEmailLayout({
@@ -341,8 +357,9 @@ export const adminWelcomeTemplate = (params: {
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:18px 0;border:1px solid #efd7ad;border-radius:16px;background:#fff5e4;font-size:14px">
         ${credentialRow(copy.email, params.email)}
         ${credentialRow(copy.password, params.temporaryPassword)}
-        ${credentialRow(copy.role, params.adminRole)}
+        ${credentialRow(copy.role, adminRoleLabel(params.adminRole))}
       </table>
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:6px auto 18px"><tr><td style="border-radius:12px;background:#7a2e14"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-weight:bold;font-size:15px;text-decoration:none;border-radius:12px">${copy.signIn}</a></td></tr></table>
       <p style="margin:0 0 8px;color:#563226;font-size:15px;line-height:24px;text-align:center">${copy.instruction}</p>`,
   });
 };
@@ -402,15 +419,16 @@ export const emailPlainText = (
       return `Tu código para restablecer el PIN de pago de Latache es ${params.otp}. Vence en ${params.expiryMinutes} minutos. Nunca lo compartas; ignora este correo si no lo solicitaste.`;
     return `Your Latache payout PIN reset code is ${params.otp}. It expires in ${params.expiryMinutes} minutes. Never share this code; ignore this email if you did not request it.`;
   }
+  const adminLogin = `${(process.env.WEB_APP_URL ?? 'https://xn--latche-yta.com').replace(/\/+$/, '')}/${locale}/admin/login`;
   if (locale === 'ar')
-    return `حساب مسؤول Latache جاهز. البريد الإلكتروني: ${params.email}. كلمة المرور المؤقتة: ${params.temporaryPassword}. غيّرها بعد تسجيل الدخول.`;
+    return `حساب مسؤول Latache جاهز. البريد الإلكتروني: ${params.email}. كلمة المرور المؤقتة: ${params.temporaryPassword}. غيّرها بعد تسجيل الدخول. ${adminLogin}`;
   if (locale === 'ary')
-    return `حساب الأدمن ديالك فـ Latache واجد. الإيميل: ${params.email}. الموط باس المؤقت: ${params.temporaryPassword}. بدّلو من بعد ماتدخل.`;
+    return `حساب الأدمن ديالك فـ Latache واجد. الإيميل: ${params.email}. الموط باس المؤقت: ${params.temporaryPassword}. بدّلو من بعد ماتدخل. ${adminLogin}`;
   if (locale === 'fr')
-    return `Votre compte administrateur Latache est prêt. E-mail : ${params.email}. Mot de passe temporaire : ${params.temporaryPassword}. Changez-le après connexion.`;
+    return `Votre compte administrateur Latache est prêt. E-mail : ${params.email}. Mot de passe temporaire : ${params.temporaryPassword}. Changez-le après connexion. ${adminLogin}`;
   if (locale === 'es')
-    return `Tu cuenta de administrador de Latache está lista. Correo electrónico: ${params.email}. Contraseña temporal: ${params.temporaryPassword}. Cámbiala después de iniciar sesión.`;
-  return `Your Latache administrator account is ready. Email: ${params.email}. Temporary password: ${params.temporaryPassword}. Change it after login.`;
+    return `Tu cuenta de administrador de Latache está lista. Correo electrónico: ${params.email}. Contraseña temporal: ${params.temporaryPassword}. Cámbiala después de iniciar sesión. ${adminLogin}`;
+  return `Your Latache administrator account is ready. Email: ${params.email}. Temporary password: ${params.temporaryPassword}. Change it after login. ${adminLogin}`;
 };
 
 interface DisputeLifecycleCopy {

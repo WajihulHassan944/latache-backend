@@ -22,6 +22,7 @@ import { AdminAlertsModule } from './modules/admin-alerts/admin-alerts.module';
 import { BroadcastsModule } from './modules/broadcasts/broadcasts.module';
 import { CareersModule } from './modules/careers/careers.module';
 import { ContactModule } from './modules/contact/contact.module';
+import { SafetyModule } from './modules/safety/safety.module';
 import { SystemAdminModule } from './modules/system-admin/system-admin.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { FinanceReportsModule } from './modules/finance-reports/finance-reports.module';
@@ -99,6 +100,7 @@ import { AddressesModule } from './modules/addresses/addresses.module';
     CareersModule,
     AdminAlertsModule,
     ContactModule,
+    SafetyModule,
     BroadcastsModule,
     SystemAdminModule,
     FinanceReportsModule,

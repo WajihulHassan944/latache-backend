@@ -125,6 +125,7 @@ model User {
   taskWorkSessions             TaskWorkSession[]
   taskLocations                TaskerTaskLocation[]
   taskComplaintsFiled          TaskComplaint[]             @relation("TaskComplaintFiledBy")
+  safetyReportsFiled           SafetyReport[]              @relation("SafetyReportReporter")
   disputesAssigned             TaskComplaint[]             @relation("DisputeAssignedAdmin")
   disputesResolved             TaskComplaint[]             @relation("DisputeResolvedBy")
   disputeEvidenceUploaded      DisputeEvidence[]           @relation("DisputeEvidenceUploader")
@@ -1070,6 +1071,7 @@ model Booking {
   workProofs             BookingWorkProof[]
   latestLocation         TaskerTaskLocation?
   complaints             TaskComplaint[]
+  safetyReports          SafetyReport[]
   messages               TaskMessage[]
   conversationCalls      ConversationCall[]
   invoices               Invoice[]
@@ -2542,6 +2544,36 @@ model ContactMessage {
 }
 
 /// Something an admin should look at (new enquiry, dispute, application, ...).
+/// "Report a safety issue" (SOS) filed by a customer or Tasker during or just
+/// after a job. Raises a critical admin alert and emails the safety team.
+model SafetyReport {
+  id               String    @id @default(cuid()) @db.VarChar(40)
+  reference        String    @unique(map: "safety_reports_reference_key") @db.VarChar(24)
+  bookingId        Int
+  reporterId       Int
+  reporterRole     String    @db.VarChar(16) // customer | tasker
+  category         String    @db.VarChar(32)
+  message          String?   @db.VarChar(2000)
+  locationLat      Decimal?  @db.Decimal(9, 6)
+  locationLng      Decimal?  @db.Decimal(9, 6)
+  bookingStatus    String    @db.VarChar(64) // booking status when the report was filed
+  status           String    @default("open") @db.VarChar(16) // open | acknowledged | resolved
+  adminNote        String?   @db.VarChar(2000)
+  acknowledgedAt   DateTime? @db.Timestamptz(6)
+  acknowledgedById Int?
+  resolvedAt       DateTime? @db.Timestamptz(6)
+  resolvedById     Int?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  booking  Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reporter User    @relation("SafetyReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt], map: "safety_reports_status_created_idx")
+  @@index([bookingId, createdAt], map: "safety_reports_booking_created_idx")
+  @@map("SafetyReports")
+}
+
 model AdminAlert {
   id         String   @id @default(cuid()) @db.VarChar(40)
   type       String   @db.VarChar(40)

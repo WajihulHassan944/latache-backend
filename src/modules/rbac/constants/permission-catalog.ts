@@ -264,6 +264,14 @@ export const PERMISSION_CATALOG = [
     ],
   },
   {
+    module: 'safety',
+    label: 'Safety Reports',
+    permissions: [
+      { key: 'safety.read', label: 'View safety reports', description: 'See SOS / safety reports filed by customers and Taskers during a job, including the reporter phone and shared location.' },
+      { key: 'safety.manage', label: 'Handle safety reports', description: 'Acknowledge and resolve safety reports and add internal notes.' },
+    ],
+  },
+  {
     module: 'system',
     label: 'System & Audit',
     permissions: [
@@ -404,6 +412,8 @@ export const SYSTEM_RBAC_ROLES: readonly SystemRbacRoleDefinition[] = [
       'taskers.read',
       'bookings.read',
       'conversations.read',
+      'safety.read',
+      'safety.manage',
     ],
     isSystem: true,
   },
@@ -442,6 +452,8 @@ export const SYSTEM_RBAC_ROLES: readonly SystemRbacRoleDefinition[] = [
       'reviews.read',
       'reviews.manage',
       'settings.read',
+      'safety.read',
+      'safety.manage',
     ],
     isSystem: true,
   },
