@@ -1,3 +1,4 @@
+import { NameChangesCoreModule } from '../name-changes/name-changes.module';
 import { IpGeolocationService } from './services/ip-geolocation.service';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
@@ -30,7 +31,7 @@ import { SocialAuthService } from './services/social-auth.service';
 import { TurnstileService } from './services/turnstile.service';
 
 @Module({
-  imports: [JwtModule.register({}), UsersModule, MailModule, RbacCoreModule, AdminAuditModule],
+  imports: [JwtModule.register({}), UsersModule, MailModule, RbacCoreModule, AdminAuditModule, NameChangesCoreModule],
   controllers: [AuthController],
   providers: [
     AuthService,

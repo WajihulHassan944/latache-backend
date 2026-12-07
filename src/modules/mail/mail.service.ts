@@ -173,6 +173,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     locale?: string;
     details?: Array<{ label: string; value: string }>;
     actionUrl?: string;
+    actionLabel?: string;
   }): Promise<void> {
     const rendered = bookingLifecycleEmailTemplate(params);
     await this.send({

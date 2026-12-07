@@ -159,6 +159,8 @@ export interface TaskerPersonalProfileView {
   tagline: string;
   aboutMe: string;
   coverPhoto: string;
+  /** Approved Taskers: a requested new name waiting for admin approval. */
+  pendingNameChange?: { id: string; firstName: string; lastName: string; requestedAt: string } | null;
 }
 
 export interface TaskerAvailabilitySlotView {

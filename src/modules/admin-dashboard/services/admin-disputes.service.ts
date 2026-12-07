@@ -182,6 +182,84 @@ export class AdminDisputesService {
     };
   }
 
+  /**
+   * Extra context for the admin dispute workspace (client doc Dec 07): each
+   * party's track record and the Tasker's earning for this booking, so the
+   * investigator can decide and control the payout from one screen.
+   */
+  async workspace(id: string) {
+    const complaint = await this.prisma.taskComplaint.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        bookingId: true,
+        booking: { select: { customerId: true, taskerId: true } },
+      },
+    });
+    if (!complaint) throw new NotFoundException('Dispute not found');
+    const { customerId, taskerId } = complaint.booking;
+    const party = async (userId: number | null, role: 'customer' | 'tasker') => {
+      if (!userId) return null;
+      const [user, reviews, completed, pastDisputes] = await Promise.all([
+        this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { id: true, firstName: true, lastName: true, profilePicture: true, createdAt: true, accountStatus: true },
+        }),
+        this.prisma.review.aggregate({
+          where: { revieweeId: userId, revieweeRole: role, moderationStatus: 'visible' },
+          _avg: { rating: true },
+          _count: { _all: true },
+        }),
+        this.prisma.booking.count({
+          where: { ...(role === 'customer' ? { customerId: userId } : { taskerId: userId }), status: 'completed' },
+        }),
+        this.prisma.taskComplaint.count({
+          where: {
+            id: { not: complaint.id },
+            booking: role === 'customer' ? { customerId: userId } : { taskerId: userId },
+          },
+        }),
+      ]);
+      if (!user) return null;
+      return {
+        id: String(user.id),
+        role,
+        name: `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim(),
+        profilePicture: user.profilePicture ?? null,
+        accountStatus: user.accountStatus,
+        memberSince: user.createdAt.toISOString(),
+        rating: reviews._avg.rating ? Math.round(reviews._avg.rating * 10) / 10 : null,
+        reviewsCount: reviews._count._all,
+        completedBookings: completed,
+        pastDisputes,
+      };
+    };
+    const [customer, tasker, earning] = await Promise.all([
+      party(customerId, 'customer'),
+      party(taskerId, 'tasker'),
+      this.prisma.taskerEarning.findUnique({ where: { bookingId: complaint.bookingId } }),
+    ]);
+    const effectiveClearance =
+      earning && earning.holdExtendedUntil && earning.holdExtendedUntil > earning.clearsAt
+        ? earning.holdExtendedUntil
+        : earning?.clearsAt ?? null;
+    return {
+      parties: { customer, tasker },
+      payout: earning
+        ? {
+            earningId: earning.id,
+            amount: Number(earning.taskerNetAmount) - Number(earning.reversedAmount),
+            currency: earning.currency,
+            status: earning.status,
+            isBlocked: earning.isBlocked,
+            blockReason: earning.blockReason,
+            clearsAt: effectiveClearance?.toISOString() ?? null,
+            releasedAt: earning.releasedAt?.toISOString() ?? null,
+          }
+        : null,
+    };
+  }
+
   async details(id: string) {
     const complaint = await this.prisma.taskComplaint.findUnique({
       where: { id },

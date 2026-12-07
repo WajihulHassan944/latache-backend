@@ -36,6 +36,8 @@ const EMAIL_NOTIFIED_TYPES = new Set<string>([
   'tasker_onboarding_reminder',
   'tasker_application_approved',
   'tasker_application_rejected',
+  'tasker_name_change_approved',
+  'tasker_name_change_rejected',
   'booking_cancel_confirmed',
   'task_cancel_confirmed',
   'booking_requested',
@@ -230,6 +232,20 @@ export class NotificationsService {
     return { actionUrl: `${base}/${l}/contact` };
   }
 
+  /** Application approved/rejected and name-change emails: a button to the Tasker dashboard. */
+  private taskerAccountEmailContext(locale: string | undefined): { actionUrl: string; actionLabel: string } {
+    const l = ['en', 'ar', 'ary', 'fr', 'es'].includes(String(locale)) ? (String(locale) as 'en' | 'ar' | 'ary' | 'fr' | 'es') : 'en';
+    const base = (process.env.WEB_APP_URL ?? 'https://xn--latche-yta.com').replace(/\/+$/, '');
+    const actionLabel = {
+      en: 'Go to my dashboard',
+      fr: 'Aller à mon tableau de bord',
+      es: 'Ir a mi panel',
+      ar: 'الانتقال إلى لوحة التحكم',
+      ary: 'سير للوحة ديالي',
+    }[l];
+    return { actionUrl: `${base}/${l}/tasker/dashboard`, actionLabel };
+  }
+
   private async bookingEmailContext(
     recipientId: number,
     notification: { entityType: string | null; entityId: string | null },
@@ -353,7 +369,9 @@ export class NotificationsService {
             ? await this.onboardingEmailContext(row.userId, locale)
             : row.notification.type.startsWith('account_')
               ? this.accountEmailContext(locale)
-              : await this.bookingEmailContext(row.userId, row.notification, locale);
+              : row.notification.entityType === 'tasker'
+                ? this.taskerAccountEmailContext(locale)
+                : await this.bookingEmailContext(row.userId, row.notification, locale);
         await this.mail.sendBookingLifecycleEmail({
           to: row.user.email,
           name: [row.user.firstName, row.user.lastName].filter(Boolean).join(' '),

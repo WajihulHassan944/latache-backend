@@ -6,6 +6,7 @@ import type { UpdateProfileDto } from '../dto';
 import { AuthRepository } from '../repositories/auth.repository';
 import { LocaleService } from '../../localization/locale.service';
 import { AuthRoleService } from './auth-role.service';
+import { NameChangesService } from '../../name-changes/name-changes.service';
 
 @Injectable()
 export class AuthProfileService {
@@ -13,6 +14,7 @@ export class AuthProfileService {
     private readonly repository: AuthRepository,
     private readonly locales: LocaleService,
     private readonly roles: AuthRoleService,
+    private readonly nameChanges: NameChangesService,
   ) {}
 
   async me(
@@ -36,7 +38,15 @@ export class AuthProfileService {
     if (dto.preferredLanguage !== undefined) {
       dto.preferredLanguage = this.locales.requireSupported(dto.preferredLanguage);
     }
-    const user = await this.repository.updateUser(userId, dto);
-    return success({ user: serializeUser(user, activeRole) }, 'Profile updated successfully.');
+    // Name changes are logged; an approved Tasker's new name waits for admin approval.
+    const name = await this.nameChanges.intercept(userId, { firstName: dto.firstName, lastName: dto.lastName });
+    const { firstName: _firstName, lastName: _lastName, ...rest } = dto;
+    const user = await this.repository.updateUser(userId, { ...rest, ...name.apply } as UpdateProfileDto);
+    return success(
+      { user: serializeUser(user, activeRole), nameChangeRequested: name.requested },
+      name.requested
+        ? 'Profile updated. Your new name will show once an admin approves it.'
+        : 'Profile updated successfully.',
+    );
   }
 }

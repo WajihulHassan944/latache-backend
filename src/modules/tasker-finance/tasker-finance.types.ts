@@ -40,7 +40,7 @@ export interface EarningListQuery {
 export interface EarningActionInput {
   actorId: number;
   earningId: string;
-  action: 'block' | 'unblock' | 'extend_clearance';
+  action: 'block' | 'unblock' | 'extend_clearance' | 'release_now';
   reason: string;
   holdUntil?: Date;
 }

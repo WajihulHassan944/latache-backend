@@ -1,3 +1,4 @@
+import { COVER_PHOTO_PATTERN } from '../../../common/utils/cover-photo.util';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -124,7 +125,7 @@ export class PublicProfileDto {
   @ApiPropertyOptional({ description: 'Cloudinary secure URL of the optional cover photo.' })
   @IsOptional()
   @IsString()
-  @Matches(/^https:\/\/res\.cloudinary\.com\//, { message: 'coverPhoto must be an uploaded image URL' })
+  @Matches(COVER_PHOTO_PATTERN, { message: 'coverPhoto must be an uploaded image or a Latache cover' })
   @MaxLength(1000)
   coverPhoto?: string;
 

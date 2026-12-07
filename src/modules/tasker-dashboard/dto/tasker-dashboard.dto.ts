@@ -1,3 +1,4 @@
+import { COVER_PHOTO_PATTERN } from '../../../common/utils/cover-photo.util';
 import { IsBankAccount, normalizeBankAccount } from '../../../common/utils/bank-account.util';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
@@ -233,7 +234,7 @@ export class UpdateTaskerPersonalProfileDto {
   @ApiPropertyOptional({ description: 'Cover photo URL; empty string removes it.' })
   @IsOptional()
   @Transform(trim)
-  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/)
+  @Matches(COVER_PHOTO_PATTERN, { message: 'coverPhoto must be an uploaded image or a Latache cover' })
   @MaxLength(1000)
   coverPhoto?: string;
 }
@@ -332,7 +333,7 @@ export class UpdateTaskerBusinessProfileDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
-  @Matches(/^(https:\/\/res\.cloudinary\.com\/.*)?$/, { message: 'coverPhoto must be an uploaded image URL' })
+  @Matches(COVER_PHOTO_PATTERN, { message: 'coverPhoto must be an uploaded image or a Latache cover' })
   @MaxLength(1000)
   coverPhoto?: string;
 }

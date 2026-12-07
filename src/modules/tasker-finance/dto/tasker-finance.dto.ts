@@ -50,9 +50,12 @@ export class TaskerEarningsQueryDto {
 }
 
 export class AdminEarningActionDto {
-  @ApiProperty({ enum: ['block', 'unblock', 'extend_clearance'] })
-  @IsIn(['block', 'unblock', 'extend_clearance'])
-  action!: 'block' | 'unblock' | 'extend_clearance';
+  @ApiProperty({
+    enum: ['block', 'unblock', 'extend_clearance', 'release_now'],
+    description: 'release_now clears every hold and moves the earning to available at once (refused while a dispute is active).',
+  })
+  @IsIn(['block', 'unblock', 'extend_clearance', 'release_now'])
+  action!: 'block' | 'unblock' | 'extend_clearance' | 'release_now';
 
   @ApiProperty({ example: 'Active dispute requires finance review.' })
   @IsString()

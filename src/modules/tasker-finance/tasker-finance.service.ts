@@ -736,7 +736,11 @@ export class TaskerFinanceService {
     return new Date(anchor.getTime() + policy.filingWindowHours * 3_600_000);
   }
 
-  async releaseMatureEarning(earningId: string, now = new Date()): Promise<boolean> {
+  async releaseMatureEarning(
+    earningId: string,
+    now = new Date(),
+    options: { skipFilingWindow?: boolean } = {},
+  ): Promise<boolean> {
     const policy = await this.settings.taskerFinancePolicy();
     return this.prisma.$transaction(async (transaction) => {
       const earningRef = await transaction.taskerEarning.findUnique({
@@ -775,7 +779,10 @@ export class TaskerFinanceService {
       // open a dispute. The clearance period and the dispute filing window are
       // separate admin settings, so a clearance shorter than the window would
       // otherwise release the earning first. Hold it until the window closes.
-      const filingClosesAt = await this.disputeFilingClosesAt(earning.bookingId, transaction);
+      // An admin "release now" (earningAction) deliberately skips this hold.
+      const filingClosesAt = options.skipFilingWindow
+        ? null
+        : await this.disputeFilingClosesAt(earning.bookingId, transaction);
       if (filingClosesAt && filingClosesAt > now) {
         await transaction.taskerEarning.update({
           where: { id: earning.id },
@@ -1198,7 +1205,7 @@ export class TaskerFinanceService {
   }
 
   async earningAction(input: EarningActionInput) {
-    return this.prisma.$transaction(async (transaction) => {
+    const result = await this.prisma.$transaction(async (transaction) => {
       const earningRef = await transaction.taskerEarning.findUnique({
         where: { id: input.earningId },
         select: { bookingId: true },
@@ -1247,6 +1254,7 @@ export class TaskerFinanceService {
           data: { isBlocked: true, blockReason: input.reason, blockedAt: new Date() },
         });
       } else {
+        // unblock and release_now: neither may free money a dispute still claims.
         const [activeDisputes, providerDisputes] = await Promise.all([
           transaction.taskComplaint.count({
             where: {
@@ -1272,13 +1280,19 @@ export class TaskerFinanceService {
         if (activeDisputes > 0 || providerDisputes > 0) {
           throw new ConflictException(
             providerDisputes > 0
-              ? 'The earning cannot be unblocked while a Stripe chargeback requires review'
-              : 'The earning cannot be unblocked while a booking dispute is active',
+              ? 'The earning cannot be released while a Stripe chargeback requires review'
+              : 'The earning cannot be released while a booking dispute is active. Resolve the dispute first.',
           );
         }
         await transaction.taskerEarning.update({
           where: { id: earning.id },
-          data: { isBlocked: false, blockReason: null, blockedAt: null },
+          data: {
+            isBlocked: false,
+            blockReason: null,
+            blockedAt: null,
+            // Release now: clear every hold so the release below moves it to available.
+            ...(input.action === 'release_now' ? { clearsAt: new Date(), holdExtendedUntil: null } : {}),
+          },
         });
       }
       await transaction.adminAuditLog.create({
@@ -1297,9 +1311,15 @@ export class TaskerFinanceService {
         {
           category: 'wallet',
           type:
-            input.action === 'unblock' ? 'booking_earning_unblocked' : 'booking_earning_blocked',
+            input.action === 'unblock' || input.action === 'release_now'
+              ? 'booking_earning_unblocked'
+              : 'booking_earning_blocked',
           title:
-            input.action === 'unblock' ? 'Earning clearance resumed' : 'Earning clearance paused',
+            input.action === 'release_now'
+              ? 'Earning released'
+              : input.action === 'unblock'
+                ? 'Earning clearance resumed'
+                : 'Earning clearance paused',
           body: input.reason,
           entityType: 'tasker_earning',
           entityId: earning.id,
@@ -1310,6 +1330,14 @@ export class TaskerFinanceService {
         await transaction.taskerEarning.findUniqueOrThrow({ where: { id: earning.id } }),
       );
     });
+    if (input.action !== 'release_now') return result;
+    const released = await this.releaseMatureEarning(input.earningId, new Date(), { skipFilingWindow: true });
+    if (!released) {
+      throw new ConflictException('The earning could not be released yet. Check the Tasker wallet and try again.');
+    }
+    return this.serializeEarning(
+      await this.prisma.taskerEarning.findUniqueOrThrow({ where: { id: input.earningId } }),
+    );
   }
 
   async platformAccount(taskerId: number) {

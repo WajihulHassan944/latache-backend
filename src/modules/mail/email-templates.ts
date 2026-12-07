@@ -749,6 +749,8 @@ export const bookingLifecycleEmailTemplate = (params: {
   details?: Array<{ label: string; value: string }>;
   /** Absolute link to the booking in the web app; rendered as a button. */
   actionUrl?: string;
+  /** Button text when the link is not a booking (defaults to "Open booking"). */
+  actionLabel?: string;
 }): { subject: string; html: string; text: string } => {
   const locale = normalizeEmailLocale(params.locale);
   const copy = bookingLifecycleCopy[locale];
@@ -763,7 +765,7 @@ export const bookingLifecycleEmailTemplate = (params: {
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 18px;border:1px solid #efd7ad;border-radius:16px;background:#fffaf0">${detailsRows}</table>`
     : '';
   const button = params.actionUrl
-    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:6px auto 18px"><tr><td style="border-radius:12px;background:#7a2e14"><a href="${escapeHtml(params.actionUrl)}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-weight:bold;font-size:15px;text-decoration:none;border-radius:12px">${escapeHtml(copy.openLabel)}</a></td></tr></table>`
+    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:6px auto 18px"><tr><td style="border-radius:12px;background:#7a2e14"><a href="${escapeHtml(params.actionUrl)}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-weight:bold;font-size:15px;text-decoration:none;border-radius:12px">${escapeHtml(params.actionLabel ?? copy.openLabel)}</a></td></tr></table>`
     : '';
   const name = escapeHtml(params.name);
   const title = escapeHtml(params.title);
@@ -790,7 +792,7 @@ export const bookingLifecycleEmailTemplate = (params: {
   return {
     subject: params.title,
     html,
-    text: [params.title, bookingId ? `${copy.bookingLabel}: ${bookingRef(params.entityId)}` : null, params.body, ...(params.details ?? []).filter((row) => row.value).map((row) => `${row.label}: ${row.value}`), params.actionUrl ? `${copy.openLabel}: ${params.actionUrl}` : null, '', copy.cta]
+    text: [params.title, bookingId ? `${copy.bookingLabel}: ${bookingRef(params.entityId)}` : null, params.body, ...(params.details ?? []).filter((row) => row.value).map((row) => `${row.label}: ${row.value}`), params.actionUrl ? `${params.actionLabel ?? copy.openLabel}: ${params.actionUrl}` : null, '', copy.cta]
       .filter((line) => line !== null)
       .join('\n'),
   };

@@ -667,6 +667,79 @@ export class SupportService {
     };
   }
 
+  /**
+   * Dispute workspace (client doc Dec 07): support can message the customer,
+   * the Tasker or both about a dispute. Each party gets one support thread per
+   * dispute (referenceType "dispute"), opened by support and shown in their
+   * help center; replies come back here.
+   */
+  async adminDisputeThreads(disputeId: string) {
+    const tickets = await this.prisma.supportTicket.findMany({
+      where: { referenceType: 'dispute', referenceId: disputeId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const threads = await Promise.all(
+      tickets.map(async (ticket) => ({
+        ticketId: ticket.id,
+        role: ticket.requesterRole,
+        status: ticket.status,
+        messages: (
+          await this.supportMessagePage(ticket.id, { limit: 100 } as ListSupportMessagesQueryDto, true)
+        ).response.items,
+      })),
+    );
+    return { threads };
+  }
+
+  async adminMessageDisputeParties(
+    actor: User,
+    disputeId: string,
+    dto: { to: 'customer' | 'tasker' | 'both'; body: string },
+  ) {
+    const complaint = await this.prisma.taskComplaint.findUnique({
+      where: { id: disputeId },
+      select: { id: true, bookingId: true, booking: { select: { customerId: true, taskerId: true } } },
+    });
+    if (!complaint) throw new NotFoundException('Dispute not found');
+    const reference = `DSP-${complaint.id.slice(-6).toUpperCase()}`;
+    const targets: Array<{ userId: number; role: 'customer' | 'tasker' }> = [];
+    if (dto.to !== 'tasker' && complaint.booking.customerId) targets.push({ userId: complaint.booking.customerId, role: 'customer' });
+    if (dto.to !== 'customer' && complaint.booking.taskerId) targets.push({ userId: complaint.booking.taskerId, role: 'tasker' });
+    if (targets.length === 0) throw new BadRequestException('There is no one to message on this booking');
+    for (const target of targets) {
+      let ticket = await this.prisma.supportTicket.findFirst({
+        where: {
+          userId: target.userId,
+          requesterRole: target.role,
+          referenceType: 'dispute',
+          referenceId: complaint.id,
+          status: { not: 'closed' },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!ticket) {
+        ticket = await this.prisma.supportTicket.create({
+          data: {
+            userId: target.userId,
+            requesterRole: target.role,
+            channel: 'ticket',
+            subject: `Dispute ${reference} · Booking B-${String(complaint.bookingId).padStart(4, '0')}`,
+            category: 'booking',
+            priority: 'high',
+            status: 'open',
+            description: 'Latache Support opened this conversation about your dispute.',
+            bookingId: complaint.bookingId,
+            referenceType: 'dispute',
+            referenceId: complaint.id,
+            assignedAdminId: actor.id,
+          },
+        });
+      }
+      await this.adminSend(actor, ticket.id, { body: dto.body } as AdminSendSupportMessageDto);
+    }
+    return this.adminDisputeThreads(complaint.id);
+  }
+
   async adminMessages(ticketId: number, query: ListSupportMessagesQueryDto) {
     await this.requireTicket(ticketId);
     const result = await this.supportMessagePage(ticketId, query, true);
@@ -1585,6 +1658,15 @@ export class SupportService {
 
   private async referenceContext(type: string | null, id: string | null, userId: number) {
     if (!type || !id) return null;
+    if (type === 'dispute') {
+      const row = await this.prisma.taskComplaint.findFirst({
+        where: { id, booking: { OR: [{ customerId: userId }, { taskerId: userId }] } },
+        select: { id: true, status: true, bookingId: true },
+      });
+      return row
+        ? { type, id: row.id, reference: `DSP-${row.id.slice(-6).toUpperCase()}`, status: row.status, bookingId: String(row.bookingId) }
+        : null;
+    }
     if (type === 'payment_transaction') {
       const row = await this.prisma.paymentTransaction.findFirst({
         where: { id, customerId: userId },

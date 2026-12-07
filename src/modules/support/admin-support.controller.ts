@@ -26,6 +26,7 @@ import {
   SupportTicketParamDto,
 } from './dto/support.dto';
 import { SupportService } from './support.service';
+import { AdminDisputeMessageDto } from './dto/admin-dispute-message.dto';
 
 @ApiTags('59 Admin - Support Center')
 @ApiBearerAuth('bearer')
@@ -57,6 +58,27 @@ export class AdminSupportController {
       return result.body;
     }
     return this.support.adminRead(query);
+  }
+
+  @Get('disputes/:disputeId/threads')
+  @Permissions('support.read')
+  @ApiOperation({ summary: "Support threads with the dispute's customer and Tasker (dispute workspace)." })
+  disputeThreads(@Param('disputeId') disputeId: string): Promise<unknown> {
+    return this.support.adminDisputeThreads(disputeId);
+  }
+
+  @Post('disputes/:disputeId/messages')
+  @Permissions('support.manage')
+  @ApiOperation({
+    summary: 'Message the customer, the Tasker or both about a dispute',
+    description: 'Opens (or reuses) one support thread per party for the dispute and posts the message; the party is notified like any support reply.',
+  })
+  messageDisputeParties(
+    @CurrentUser() actor: User,
+    @Param('disputeId') disputeId: string,
+    @Body() dto: AdminDisputeMessageDto,
+  ): Promise<unknown> {
+    return this.support.adminMessageDisputeParties(actor, disputeId, dto);
   }
 
   @Get(':id')

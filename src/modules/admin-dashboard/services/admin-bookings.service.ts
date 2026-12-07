@@ -876,7 +876,10 @@ export class AdminBookingsService {
         email: booking.tasker.email,
       },
       status: booking.status,
-      displayStatus: booking.status === 'confirmed' ? 'accepted' : booking.status,
+      // An open dispute outranks the lifecycle status in the list (client doc Dec 07).
+      displayStatus:
+        booking.complaints.length > 0 ? 'in_dispute' : booking.status === 'confirmed' ? 'accepted' : booking.status,
+      activeDisputeId: booking.complaints[0]?.id ?? null,
       completion: {
         submittedAt: booking.completionSubmittedAt?.toISOString() ?? null,
         approvalDueAt: booking.completionApprovalDueAt?.toISOString() ?? null,

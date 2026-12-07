@@ -38,6 +38,8 @@ const ACTIVE_TASK_STATUSES = [
   TASKER_BOOKING_STATUS.AwaitingCustomerApproval,
 ] as const;
 
+import { NameChangesService } from '../../name-changes/name-changes.service';
+
 @Injectable()
 export class TaskerProfileService {
   constructor(
@@ -45,11 +47,12 @@ export class TaskerProfileService {
     private readonly sessions: AuthSessionsRepository,
     private readonly platformSettings: PlatformSettingsService,
     private readonly responseLocalization: ResponseLocalizationService,
+    private readonly nameChanges: NameChangesService,
   ) {}
 
   async personal(taskerId: number): Promise<TaskerPersonalProfileView> {
     const user = await this.requireTasker(taskerId);
-    return this.personalView(user);
+    return { ...this.personalView(user), pendingNameChange: await this.nameChanges.pendingFor(taskerId) };
   }
 
   async updatePersonal(
@@ -57,11 +60,13 @@ export class TaskerProfileService {
     dto: UpdateTaskerPersonalProfileDto,
   ): Promise<TaskerPersonalProfileView> {
     await this.requireTasker(taskerId);
+    // Logged; once approved, a new name waits for admin approval (old name stays live).
+    const name = await this.nameChanges.intercept(taskerId, { firstName: dto.firstName, lastName: dto.lastName });
     const updated = await this.prisma.user.update({
       where: { id: taskerId },
       data: {
-        ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
-        ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
+        ...(name.apply.firstName != null ? { firstName: name.apply.firstName } : {}),
+        ...(name.apply.lastName != null ? { lastName: name.apply.lastName } : {}),
         ...(dto.phoneCountryCode !== undefined ? { phoneCountryCode: dto.phoneCountryCode } : {}),
         ...(dto.phoneNumber !== undefined ? { phoneNumber: dto.phoneNumber } : {}),
         ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
@@ -71,7 +76,7 @@ export class TaskerProfileService {
         ...(dto.coverPhoto !== undefined ? { coverPhoto: dto.coverPhoto || null } : {}),
       },
     });
-    return this.personalView(updated);
+    return { ...this.personalView(updated), pendingNameChange: await this.nameChanges.pendingFor(taskerId) };
   }
 
   async business(taskerId: number, locale: string): Promise<TaskerBusinessProfileView> {

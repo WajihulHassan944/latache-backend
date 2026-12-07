@@ -37,6 +37,17 @@ export class AdminDisputesController {
     return this.disputes.list(query);
   }
 
+  @Get(':id/workspace')
+  @Permissions('support.read')
+  @ApiParam({ name: 'id', required: true, type: String, description: 'Dispute ID.' })
+  @ApiOperation({
+    summary: 'Dispute workspace extras',
+    description: "Both parties' track record (rating, completed bookings, past disputes) and the Tasker earning for the booking with its hold state.",
+  })
+  workspace(@Param('id') id: string) {
+    return this.disputes.workspace(id);
+  }
+
   @Get(':id')
   @Permissions('support.read')
   @ApiParam({ name: 'id', required: true, type: String, description: 'Dispute ID.', example: 'cm123abc456def' })

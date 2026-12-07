@@ -1,3 +1,4 @@
+import { NameChangesCoreModule } from '../name-changes/name-changes.module';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -26,6 +27,7 @@ import { TaskerWalletService } from './services/tasker-wallet.service';
     TaskerFinanceModule,
     PlatformSettingsModule,
     AdminAuditModule,
+    NameChangesCoreModule,
     ReferralsModule,
     PaymentsModule,
     MailModule,

@@ -37,6 +37,7 @@ describe('TaskerProfileService — business profile workImages', () => {
       sessions as never,
       platformSettings as never,
       responseLocalization as never,
+      { intercept: jest.fn().mockResolvedValue({ apply: {}, requested: false }), pendingFor: jest.fn().mockResolvedValue(null) } as never,
     );
     return { service, prisma };
   }

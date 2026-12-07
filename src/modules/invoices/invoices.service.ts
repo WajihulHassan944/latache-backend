@@ -584,6 +584,29 @@ export class InvoicesService {
     return invoice;
   }
 
+  /**
+   * Every document on one booking the viewer may see (payment receipt,
+   * booking invoice, credit notes), newest first. Issues the booking invoice
+   * on the way if it is now due, so the booking popup can always show what
+   * exists instead of "No invoice yet" while a receipt is already in the chat.
+   */
+  async listForBooking(userId: number, role: string, bookingId: number) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id: bookingId, ...(role === 'tasker' ? { taskerId: userId } : { customerId: userId }) },
+      select: { id: true },
+    });
+    if (!booking) throw new NotFoundException('Booking not found');
+    await this.issueBookingInvoice(bookingId).catch(() => null);
+    const rows = await this.prisma.invoice.findMany({
+      where: {
+        bookingId,
+        ...(role === 'tasker' ? { OR: [{ billedToId: userId }, { booking: { taskerId: userId } }] } : { billedToId: userId }),
+      },
+      orderBy: { issuedAt: 'desc' },
+    });
+    return rows.map((row) => this.view(row));
+  }
+
   async adminList(query: { page?: number; limit?: number; type?: string; billedToId?: number; bookingId?: number; search?: string; from?: string; to?: string }) {
     await this.issuePending({}, 200);
     const { page, limit, offset } = normalizePagination(query.page, query.limit, 30);

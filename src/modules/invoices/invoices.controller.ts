@@ -62,6 +62,13 @@ export class InvoicesController {
     sendPdf(res, invoice.number, await this.invoices.renderPdf(invoice));
   }
 
+  @Get('bookings/:bookingId/documents')
+  @ApiParam({ name: 'bookingId', type: Number })
+  @ApiOperation({ summary: "A booking's documents: payment receipt, invoice and credit notes the viewer may see (newest first)" })
+  bookingDocuments(@CurrentUser() user: User, @Param('bookingId', ParseIntPipe) bookingId: number) {
+    return this.invoices.listForBooking(user.id, user.role, bookingId);
+  }
+
   @Get('bookings/:bookingId/invoice')
   @ApiParam({ name: 'bookingId', type: Number })
   @ApiOperation({ summary: "A booking's invoice (404 INVOICE_NOT_YET_AVAILABLE until completed and settled)" })

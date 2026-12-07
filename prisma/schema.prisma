@@ -159,6 +159,7 @@ model User {
   paymentTransactions          PaymentTransaction[]
   adminAuditActions            AdminAuditLog[]             @relation("AdminAuditActor")
   adminAuditTargets            AdminAuditLog[]             @relation("AdminAuditTarget")
+  nameChangeRequests           NameChangeRequest[]         @relation("NameChangeRequestUser")
   eliteTier                    EliteTier?                  @relation("EliteTierMembers", fields: [eliteTierId], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "Users_eliteTierId_fkey")
   eliteRequests                EliteMembershipRequest[]    @relation("EliteRequestTasker")
   eliteDecisions               EliteMembershipRequest[]    @relation("EliteRequestDecider")
@@ -2752,4 +2753,26 @@ model SystemLog {
   @@index([category, createdAt(sort: Desc)], map: "system_logs_category_idx")
   @@index([level, createdAt(sort: Desc)], map: "system_logs_level_idx")
   @@map("SystemLogs")
+}
+
+/// An approved Tasker's request to change their public name; the old name stays
+/// live until an admin approves it (client doc Dec 07). Kept as history.
+model NameChangeRequest {
+  id           String    @id @default(cuid()) @db.VarChar(40)
+  userId       Int
+  oldFirstName String    @db.VarChar(255)
+  oldLastName  String    @db.VarChar(255)
+  newFirstName String    @db.VarChar(255)
+  newLastName  String    @db.VarChar(255)
+  status       String    @default("pending") @db.VarChar(16)
+  reviewedById Int?
+  reviewedAt   DateTime? @db.Timestamptz(6)
+  reviewNote   String?   @db.VarChar(1000)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation("NameChangeRequestUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade, map: "NameChangeRequests_userId_fkey")
+
+  @@index([status, createdAt], map: "name_change_requests_status_created_idx")
+  @@index([userId, createdAt], map: "name_change_requests_user_created_idx")
+  @@map("NameChangeRequests")
 }

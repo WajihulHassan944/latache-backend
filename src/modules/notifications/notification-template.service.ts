@@ -10,6 +10,14 @@ export interface RenderedNotification {
 type LocalizedTemplate = { title: string; body: string };
 
 const ARABIC_TEMPLATES: Record<string, LocalizedTemplate> = {
+  tasker_name_change_approved: {
+    title: 'تمت الموافقة على تغيير الاسم',
+    body: 'يظهر اسمك الجديد الآن في ملفك على Latache.',
+  },
+  tasker_name_change_rejected: {
+    title: 'لم تتم الموافقة على تغيير الاسم',
+    body: "لم تتم الموافقة على طلب تغيير اسمك. افتح لوحة التحكم لمعرفة السبب.",
+  },
   booking_requested: {
     title: 'طلب حجز جديد',
     body: 'لديك طلب حجز جديد. افتح الحجز للاطلاع على التفاصيل.',
@@ -301,6 +309,14 @@ const ARABIC_TEMPLATES: Record<string, LocalizedTemplate> = {
 };
 
 const DARIJA_TEMPLATES: Record<string, LocalizedTemplate> = {
+  tasker_name_change_approved: {
+    title: 'تقبل تبديل السمية',
+    body: 'السمية الجديدة ديالك ولات باينة فالبروفايل ديالك على Latache.',
+  },
+  tasker_name_change_rejected: {
+    title: 'ما تقبلش تبديل السمية',
+    body: "الطلب ديال تبديل السمية ما تقبلش. حل اللوحة ديالك باش تعرف علاش.",
+  },
   booking_requested: {
     title: 'طلب حجز جديد',
     body: 'عندك طلب حجز جديد. حل الحجز باش تشوف التفاصيل.',
@@ -589,6 +605,14 @@ const DARIJA_TEMPLATES: Record<string, LocalizedTemplate> = {
 };
 
 const FRENCH_TEMPLATES: Record<string, LocalizedTemplate> = {
+  tasker_name_change_approved: {
+    title: 'Changement de nom approuvé',
+    body: 'Votre nouveau nom apparaît maintenant sur votre profil Latache.',
+  },
+  tasker_name_change_rejected: {
+    title: 'Changement de nom refusé',
+    body: "Votre demande de changement de nom n'a pas été approuvée. Ouvrez votre tableau de bord pour en savoir plus.",
+  },
   booking_requested: {
     title: 'Nouvelle demande de réservation',
     body: 'Vous avez une nouvelle demande de réservation. Ouvrez la réservation pour voir les détails.',
@@ -879,6 +903,14 @@ const FRENCH_TEMPLATES: Record<string, LocalizedTemplate> = {
 };
 
 const SPANISH_TEMPLATES: Record<string, LocalizedTemplate> = {
+  tasker_name_change_approved: {
+    title: 'Cambio de nombre aprobado',
+    body: 'Tu nuevo nombre ya aparece en tu perfil de Latache.',
+  },
+  tasker_name_change_rejected: {
+    title: 'Cambio de nombre no aprobado',
+    body: "Tu solicitud de cambio de nombre no fue aprobada. Abre tu panel para ver el motivo.",
+  },
   booking_requested: {
     title: 'Nueva solicitud de reserva',
     body: 'Tienes una nueva solicitud de reserva. Abre la reserva para ver los detalles.',
