@@ -501,6 +501,29 @@ export class BookingsService {
     }
   }
 
+  /**
+   * Exact per-tab totals for the dashboards' Task Management tabs (the lists
+   * themselves are paginated, so their lengths can't be used as counts).
+   * Same buckets as list(): requests = pending, upcoming = awaiting_payment +
+   * confirmed, inProgress = ONGOING, history = HISTORY.
+   */
+  async counts(user: User) {
+    this.assertDashboardRole(user);
+    const grouped = await this.prisma.booking.groupBy({
+      by: ['status'],
+      where: user.role === UserRole.Customer ? { customerId: user.id } : { taskerId: user.id },
+      _count: { _all: true },
+    });
+    const of = (statuses: readonly string[]) =>
+      grouped.filter((g) => statuses.includes(g.status)).reduce((sum, g) => sum + g._count._all, 0);
+    return {
+      requests: of(['pending']),
+      upcoming: of(['awaiting_payment', 'confirmed']),
+      inProgress: of(ONGOING),
+      history: of(HISTORY),
+    };
+  }
+
   async list(user: User, query: ListUnifiedBookingsQueryDto, locale: string) {
     this.assertDashboardRole(user);
     const bucket = query.bucket ?? 'booked';

@@ -104,6 +104,12 @@ export class BookingsController {
     return this.bookings.list(user, query, locale);
   }
 
+  @Get('counts')
+  @ApiOperation({ summary: 'Per-tab booking totals: requests, upcoming, inProgress, history' })
+  counts(@CurrentUser() user: User) {
+    return this.bookings.counts(user);
+  }
+
   @Get('next')
   @ApiOperation({ summary: 'Get the next active booking for the current customer or tasker' })
   next(@CurrentUser() user: User, @RequestLocale() locale: string) {

@@ -418,11 +418,18 @@ export class ConversationsService {
 
     try {
       const created = await this.prisma.$transaction(async (transaction) => {
-        const activeBooking = await transaction.booking.findFirst({
-          where: { conversationId, status: { in: ACTIVE_BOOKING_STATUSES } },
-          orderBy: [{ bookingDate: 'desc' }, { id: 'desc' }],
-          select: { id: true },
-        });
+        // Same context as the conversation list: a job under way wins over a later booking.
+        const activeBooking =
+          (await transaction.booking.findFirst({
+            where: { conversationId, status: { in: ['en_route', 'arrived', 'in_progress', 'awaiting_customer_approval'] } },
+            orderBy: [{ bookingDate: 'desc' }, { id: 'desc' }],
+            select: { id: true },
+          })) ??
+          (await transaction.booking.findFirst({
+            where: { conversationId, status: { in: ACTIVE_BOOKING_STATUSES } },
+            orderBy: [{ bookingDate: 'desc' }, { id: 'desc' }],
+            select: { id: true },
+          }));
         const message = await transaction.taskMessage.create({
           data: {
             conversationId,
@@ -654,9 +661,20 @@ export class ConversationsService {
       },
       orderBy: [{ bookingDate: 'desc' }, { id: 'desc' }],
     });
+    // A job that is under way (heading/arrived/working/awaiting approval) is the
+    // conversation's context even when a later booking is still only booked.
+    const IN_PROGRESS = ['en_route', 'arrived', 'in_progress', 'awaiting_customer_approval'];
+    const inProgress = new Map<string, number>();
+    for (const booking of bookings) {
+      if (IN_PROGRESS.includes(booking.status) && !inProgress.has(booking.conversationId)) {
+        inProgress.set(booking.conversationId, booking.id);
+      }
+    }
     for (const booking of bookings) {
       const bucket = map.get(booking.conversationId) ?? { activeBooking: null, bookingHistory: [] };
-      if (!bucket.activeBooking && ACTIVE_BOOKING_STATUSES.includes(booking.status)) {
+      const preferred = inProgress.get(booking.conversationId);
+      const eligible = preferred != null ? booking.id === preferred : ACTIVE_BOOKING_STATUSES.includes(booking.status);
+      if (!bucket.activeBooking && eligible) {
         bucket.activeBooking = booking;
       } else {
         bucket.bookingHistory.push(booking);
