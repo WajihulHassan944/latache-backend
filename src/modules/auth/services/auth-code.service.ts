@@ -2,7 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-type AuthCodePurpose = 'email-verification' | 'password-reset' | 'payout-pin-reset';
+type AuthCodePurpose =
+  | 'email-verification'
+  | 'password-reset'
+  | 'payout-pin-reset'
+  | 'role-link-customer'
+  | 'role-link-tasker';
 
 @Injectable()
 export class AuthCodeService {

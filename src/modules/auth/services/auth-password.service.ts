@@ -4,6 +4,12 @@ import { compare, hash } from 'bcryptjs';
 import { AccountStatus } from '../../../common/enums/account-status.enum';
 import { UserRole } from '../../../common/enums/user-role.enum';
 import { generateNumericCode } from '../../../common/utils/crypto.util';
+import {
+  hasAnyUserRole,
+  hasUserRole,
+  normalizeRoleMembership,
+  userRoles,
+} from '../../../common/utils/user-role.util';
 import { serializeUser, type PublicUser } from '../../../common/utils/user.util';
 import { PrismaService } from '../../../database/prisma.service';
 import type { Prisma, User } from '../../../generated/prisma/client';
@@ -51,7 +57,52 @@ export class AuthPasswordService {
 
       const user = await this.repository.findUserByIdForUpdate(existing.id, transaction);
       if (!user || user.deletedAt) return { kind: 'invalid' as const };
-      if (user.isVerified) return { kind: 'verified' as const, user };
+      if (user.isVerified) {
+        const linkRole = this.pendingRoleLink(user);
+        if (!linkRole) return { kind: 'verified' as const, user };
+        if (user.otpAttempts >= MAX_OTP_ATTEMPTS) return { kind: 'blocked' as const };
+        const codeRole = this.matchingRoleLinkCode(user, dto.otp);
+        if (!codeRole) {
+          await transaction.user.update({
+            where: { id: user.id },
+            data: { otpAttempts: { increment: 1 } },
+          });
+          return { kind: 'invalid' as const };
+        }
+        if (
+          user.accountStatus === AccountStatus.Suspended ||
+          user.accountStatus === AccountStatus.Deactivated ||
+          hasAnyUserRole(user, [UserRole.Admin, UserRole.SuperAdmin])
+        ) {
+          return { kind: 'invalid' as const };
+        }
+        const now = new Date();
+        if (codeRole === UserRole.Customer) {
+          await transaction.customerProfile.upsert({
+            where: { userId: user.id },
+            create: { userId: user.id, status: AccountStatus.Active, activatedAt: now },
+            update: {},
+          });
+        } else {
+          await transaction.taskerProfile.upsert({
+            where: { userId: user.id },
+            create: { userId: user.id, status: AccountStatus.PendingApproval },
+            update: {},
+          });
+        }
+        const linked = await transaction.user.update({
+          where: { id: user.id },
+          data: {
+            roles: { set: normalizeRoleMembership(userRoles(user), codeRole) },
+            otp: null,
+            otpHash: null,
+            otpExpires: null,
+            otpAttempts: 0,
+          },
+        });
+        const linkTokens = await this.tokens.issue(linked, metadata, transaction, codeRole);
+        return { kind: 'success' as const, user: linked, role: codeRole, tokens: linkTokens };
+      }
       if (user.otpAttempts >= MAX_OTP_ATTEMPTS) {
         return { kind: 'blocked' as const };
       }
@@ -390,6 +441,22 @@ export class AuthPasswordService {
       await this.sessions.revokeAll(user.id, transaction);
     });
     return success(null, 'Password changed successfully. Sign in again on your devices.');
+  }
+
+  /** A verified account with an unexpired role-link code from signup. */
+  private pendingRoleLink(user: User): boolean {
+    return Boolean(user.otpHash && user.otpExpires && user.otpExpires.getTime() > Date.now());
+  }
+
+  private matchingRoleLinkCode(user: User, code: string): UserRole.Customer | UserRole.Tasker | null {
+    if (!this.pendingRoleLink(user)) return null;
+    if (!hasUserRole(user, UserRole.Customer) && this.authCodes.matches('role-link-customer', code, user.otpHash)) {
+      return UserRole.Customer;
+    }
+    if (!hasUserRole(user, UserRole.Tasker) && this.authCodes.matches('role-link-tasker', code, user.otpHash)) {
+      return UserRole.Tasker;
+    }
+    return null;
   }
 
   private isActiveVerificationCode(user: User, code: string): boolean {

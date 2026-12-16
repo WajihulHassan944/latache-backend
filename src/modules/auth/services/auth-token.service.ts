@@ -77,6 +77,15 @@ export class AuthTokenService {
     };
   }
 
+  /**
+   * Shape-compatible tokens that grant nothing: no session row backs them, so
+   * every guarded route and /auth/refresh rejects them. Used when a signup must
+   * first prove email ownership for an already-verified account.
+   */
+  inertVerificationTokens(): AuthTokens {
+    return { accessToken: generateOpaqueToken(), refreshToken: generateOpaqueToken(), tokenType: 'Bearer' };
+  }
+
   async issueVerificationSession(
     user: User,
     metadata: SessionMetadata = {},

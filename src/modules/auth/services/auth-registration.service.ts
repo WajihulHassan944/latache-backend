@@ -82,8 +82,13 @@ export class AuthRegistrationService {
           throw new ConflictException('An account with this email already exists');
         }
         if (existing.isVerified) {
-          await this.assertExistingIdentityCredentials(existing, dto.password);
-          return { kind: 'verified' as const, user: existing };
+          if (await this.existingIdentityPasswordMatches(existing, dto.password)) {
+            return { kind: 'verified' as const, user: existing };
+          }
+          // Different password (e.g. signing up in the other app): prove email
+          // ownership with an OTP instead of rejecting, then add the role.
+          await this.startRoleLink(existing, UserRole.Customer, otp, transaction);
+          return { kind: 'link' as const, user: existing };
         }
         if (
           existing.accountStatus !== AccountStatus.PendingVerification ||
@@ -169,6 +174,9 @@ export class AuthRegistrationService {
     if (result.kind === 'verified') {
       return this.addCustomerRoleToIdentity(result.user, dto.acceptedTermsAndPrivacyPolicy, metadata);
     }
+    if (result.kind === 'link') {
+      return this.roleLinkResponse(result.user, UserRole.Customer, otp, metadata, preferredLanguage ?? requestedLocale);
+    }
 
     const tokens = await this.tokens.issueVerificationSession(
       result.user,
@@ -222,8 +230,13 @@ export class AuthRegistrationService {
           throw new ConflictException('An account with this email already exists');
         }
         if (existing.isVerified) {
-          await this.assertExistingIdentityCredentials(existing, dto.password);
-          return { kind: 'verified' as const, user: existing };
+          if (await this.existingIdentityPasswordMatches(existing, dto.password)) {
+            return { kind: 'verified' as const, user: existing };
+          }
+          // Different password (e.g. signing up in the other app): prove email
+          // ownership with an OTP instead of rejecting, then add the role.
+          await this.startRoleLink(existing, UserRole.Tasker, otp, transaction);
+          return { kind: 'link' as const, user: existing };
         }
         if (
           existing.accountStatus !== AccountStatus.PendingVerification ||
@@ -308,6 +321,9 @@ export class AuthRegistrationService {
 
     if (result.kind === 'verified') {
       return this.addTaskerRoleToIdentity(result.user, metadata);
+    }
+    if (result.kind === 'link') {
+      return this.roleLinkResponse(result.user, UserRole.Tasker, otp, metadata, preferredLanguage ?? requestedLocale);
     }
 
     const tokens = await this.tokens.issueVerificationSession(
@@ -565,23 +581,84 @@ export class AuthRegistrationService {
     }
   }
 
-  private async assertExistingIdentityCredentials(user: User, password: string): Promise<void> {
-    const credentialError = () =>
-      new UnauthorizedException(
-        'An account with this email already exists; authenticate with the existing account to add another role.',
-      );
+  private async existingIdentityPasswordMatches(user: User, password: string): Promise<boolean> {
     // Share the same lockout check and failed-attempt bookkeeping as
     // POST /auth/login: without this, an attacker can grind passwords against
     // a known verified email through the registration endpoint instead,
     // never triggering the login lockout that protects the same credential.
-    if (user.deletedAt || !user.password || this.lockout.isLocked(user)) {
-      throw credentialError();
-    }
+    if (user.deletedAt || !user.password || this.lockout.isLocked(user)) return false;
     if (!(await compare(password, user.password))) {
       await this.lockout.recordFailedAttempt(user.id);
-      throw credentialError();
+      return false;
     }
     this.assertIdentityUsableForRoleEnrollment(user);
+    return true;
+  }
+
+  /**
+   * Signing up for the other marketplace role with an email that already has a
+   * verified account but a different password: email a one-time code instead
+   * of failing. POST /auth/verify-email with that code adds the role.
+   */
+  private async startRoleLink(
+    user: User,
+    role: UserRole.Customer | UserRole.Tasker,
+    otp: number,
+    transaction: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (
+      user.accountStatus === AccountStatus.Suspended ||
+      user.accountStatus === AccountStatus.Deactivated ||
+      hasUserRole(user, role) ||
+      hasAnyUserRole(user, [UserRole.Admin, UserRole.SuperAdmin])
+    ) {
+      throw new UnauthorizedException(
+        'An account with this email already exists; sign in with the existing account.',
+      );
+    }
+    await this.repository.updateUser(
+      user.id,
+      {
+        otp: null,
+        otpHash: this.authCodes.hash(
+          role === UserRole.Customer ? 'role-link-customer' : 'role-link-tasker',
+          otp,
+        ),
+        otpExpires: this.otpExpiry(),
+        otpAttempts: 0,
+      },
+      transaction,
+    );
+  }
+
+  private async roleLinkResponse(
+    user: User,
+    role: UserRole.Customer | UserRole.Tasker,
+    otp: number,
+    metadata: SessionMetadata,
+    locale?: string,
+  ): Promise<SuccessEnvelope<RegistrationData>> {
+    await this.mail.sendVerificationEmail({
+      to: user.email,
+      name: user.firstName || user.email,
+      otp,
+      device: metadata.device,
+      locale: user.preferredLanguage ?? locale ?? this.locales.defaultLocale,
+    });
+    const serialized = serializeUser(user);
+    serialized.pendingRole = role;
+    serialized.verificationState = 'pending';
+    const label = role === UserRole.Customer ? 'Customer' : 'Tasker';
+    return success(
+      {
+        user: serialized,
+        // Inert placeholders keep the signup response shape; no session exists
+        // until POST /auth/verify-email succeeds and returns real tokens.
+        tokens: this.tokens.inertVerificationTokens(),
+        verificationRequired: true,
+      },
+      `This email already has a Latache account. Enter the six-digit code we emailed to add the ${label} role. Afterwards, sign in with your existing password.`,
+    );
   }
 
   private assertIdentityUsableForRoleEnrollment(user: User): void {
