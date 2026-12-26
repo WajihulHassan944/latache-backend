@@ -76,7 +76,7 @@ export class ParticipantDisputesController {
   })
   @ApiConflictResponse({
     description:
-      'DISPUTE_BOOKING_CANCELLED, DISPUTE_NOT_YET_FILEABLE, DISPUTE_FILING_WINDOW_CLOSED, ACTIVE_DISPUTE_EXISTS, DISPUTE_IDEMPOTENCY_KEY_REUSED, or NO_SHOW_NOT_ELIGIBLE when customer_no_show is submitted for a booking that is not currently "arrived".',
+      'DISPUTE_BOOKING_CANCELLED, DISPUTE_NOT_YET_FILEABLE, DISPUTE_FILING_WINDOW_CLOSED, ACTIVE_DISPUTE_EXISTS, DISPUTE_IDEMPOTENCY_KEY_REUSED, NO_SHOW_NOT_ELIGIBLE when customer_no_show is submitted for a booking that is not currently "arrived", or NO_SHOW_TOO_EARLY when it is submitted before the booked start time (Moroccan local time).',
   })
   create(
     @CurrentUser() user: User,

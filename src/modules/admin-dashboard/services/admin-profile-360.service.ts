@@ -3,6 +3,7 @@ import { PrismaService } from '../../../database/prisma.service';
 import type { User } from '../../../generated/prisma/client';
 import { UserRole } from '../../../common/enums/user-role.enum';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
+import { NOT_CUSTOMER_NO_SHOW } from '../../bookings/customer-no-show.util';
 import { EARNING_LEDGER_KIND } from '../../tasker-finance/tasker-finance.constants';
 
 export type Profile360Role = 'customer' | 'tasker';
@@ -109,7 +110,9 @@ export class AdminProfile360Service {
           : Promise.resolve(null),
         this.prisma.booking.count({ where: { ...ownBookings, status: 'completed' } }),
         role === 'tasker'
-          ? this.prisma.booking.count({ where: { taskerId: userId, status: 'cancelled', cancelledByRole: 'tasker' } })
+          ? this.prisma.booking.count({
+              where: { taskerId: userId, status: 'cancelled', cancelledByRole: 'tasker', ...NOT_CUSTOMER_NO_SHOW },
+            })
           : Promise.resolve(0),
         this.prisma.adminAuditLog.findMany({ where: { targetUserId: userId }, orderBy: { createdAt: 'desc' }, take: 100 }),
         role === 'tasker' ? this.prisma.taskerWallet.findUnique({ where: { taskerId: userId } }) : Promise.resolve(null),

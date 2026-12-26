@@ -56,6 +56,7 @@ const ANY_TASKER_WHERE: Prisma.UserWhereInput = {
   OR: [{ roles: { has: UserRole.Tasker } }, { onboardingStatus: 'pending_tasker_verification' }],
 };
 import { AccountDeletionService } from '../../account-deletion/account-deletion.service';
+import { NOT_CUSTOMER_NO_SHOW } from '../../bookings/customer-no-show.util';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 import { TrustBadgesService } from '../../taskers/trust-badges.service';
 import { sanitizeTrustBadges, type TrustBadge } from '../../taskers/trust-badges.util';
@@ -476,7 +477,7 @@ export class AdminTaskersService {
     if (!ids.length) return new Map();
     const rows = await this.prisma.booking.groupBy({
       by: ['taskerId', 'status'],
-      where: { taskerId: { in: ids }, status: { in: ['completed', 'cancelled'] } },
+      where: { taskerId: { in: ids }, status: { in: ['completed', 'cancelled'] }, ...NOT_CUSTOMER_NO_SHOW },
       _count: { _all: true },
     });
     const counts = new Map<number, { completed: number; cancelled: number }>();

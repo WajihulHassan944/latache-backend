@@ -35,6 +35,7 @@ import { RedisService } from '../../../infrastructure/redis/redis.service';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
 import { ReferralsService } from '../../referrals/services/referrals.service';
+import { NOT_CUSTOMER_NO_SHOW } from '../../bookings/customer-no-show.util';
 import { PaymentsService } from '../../payments/payments.service';
 import { TaskerFinanceService } from '../../tasker-finance/tasker-finance.service';
 import { ResponseLocalizationService } from '../../localization/response-localization.service';
@@ -823,6 +824,7 @@ export class TaskerTasksService {
             { status: TASKER_BOOKING_STATUS.Completed },
             { status: TASKER_BOOKING_STATUS.Cancelled, cancelledByRole: 'tasker' },
           ],
+          ...NOT_CUSTOMER_NO_SHOW,
         },
       }),
       this.prisma.booking.count({

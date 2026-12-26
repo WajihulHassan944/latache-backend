@@ -52,6 +52,7 @@ import {
   pendingSince,
   type AvailabilityRow,
 } from './booking-availability.util';
+import { hasBookedStartPassed } from './customer-no-show.util';
 import { BookingsRepository } from './bookings.repository';
 import { CustomTimeRequestsService } from './custom-time-requests.service';
 import {
@@ -2498,6 +2499,8 @@ export class BookingsService {
             customerId: true,
             taskerId: true,
             availabilityId: true,
+            bookingDate: true,
+            startTime: true,
             status: true,
             paymentStatus: true,
             cancelledByRole: true,
@@ -2560,6 +2563,13 @@ export class BookingsService {
               code: 'NO_SHOW_NOT_ELIGIBLE',
               message:
                 'A customer no-show dispute can only be filed while the booking is at the arrived stage, before work has started.',
+            });
+          }
+          // Taskers may check in early, but the customer is not late before the booked time.
+          if (!hasBookedStartPassed(booking.bookingDate, booking.startTime)) {
+            throw new ConflictException({
+              code: 'NO_SHOW_TOO_EARLY',
+              message: 'You can report a no-show only from the booked start time.',
             });
           }
         }

@@ -46,6 +46,7 @@ import { LocaleService } from '../../localization/locale.service';
 import type { TranslationDto } from '../../localization/translation.dto';
 import type { EliteBenefitTranslationDto } from '../dto/elite-benefits.dto';
 import { ObjectStorageDeletionService } from '../../account-deletion/object-storage-deletion.service';
+import { NOT_CUSTOMER_NO_SHOW } from '../../bookings/customer-no-show.util';
 import { PlatformSettingsService } from '../../platform-settings/platform-settings.service';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -1715,7 +1716,7 @@ export class EliteProgramService {
     const [statuses, earnings, fees, disputes, earningRows, bookingRows] = await Promise.all([
       this.prisma.booking.groupBy({
         by: ['status'],
-        where: { taskerId: { in: ids }, ...(date ? { createdAt: date } : {}) },
+        where: { taskerId: { in: ids }, ...(date ? { createdAt: date } : {}), ...NOT_CUSTOMER_NO_SHOW },
         _count: { _all: true },
       }),
       this.prisma.taskerWalletLedgerEntry.groupBy({
@@ -1749,6 +1750,7 @@ export class EliteProgramService {
           taskerId: { in: ids },
           status: { in: ['completed', 'cancelled'] },
           ...(date ? { createdAt: date } : {}),
+          ...NOT_CUSTOMER_NO_SHOW,
         },
         select: { taskerId: true, status: true, createdAt: true },
       }),
@@ -2149,6 +2151,7 @@ export class EliteProgramService {
         where: {
           taskerId,
           OR: [{ status: 'completed' }, { status: 'cancelled', cancelledByRole: 'tasker' }],
+          ...NOT_CUSTOMER_NO_SHOW,
         },
         _count: { _all: true },
       }),

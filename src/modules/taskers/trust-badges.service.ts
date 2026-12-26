@@ -3,6 +3,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { dateOnlyToDate, todayDateOnly } from '../../common/utils/date.util';
+import { NOT_CUSTOMER_NO_SHOW } from '../bookings/customer-no-show.util';
 import { type TrustBadge } from './trust-badges.util';
 
 const DAY_MS = 86_400_000;
@@ -80,7 +81,9 @@ export class TrustBadgesService {
 
     const [completed, taskerCancelled] = await Promise.all([
       this.prisma.booking.count({ where: { taskerId, status: 'completed' } }),
-      this.prisma.booking.count({ where: { taskerId, status: 'cancelled', cancelledByRole: UserRole.Tasker } }),
+      this.prisma.booking.count({
+        where: { taskerId, status: 'cancelled', cancelledByRole: UserRole.Tasker, ...NOT_CUSTOMER_NO_SHOW },
+      }),
     ]);
     const completionRate =
       completed + taskerCancelled > 0 ? Math.round((completed / (completed + taskerCancelled)) * 100) : null;
