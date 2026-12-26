@@ -2662,7 +2662,7 @@ model JournalEntry {
   sourceType   String?  @db.VarChar(48)
   /// Unique per posted source record, so a record is never booked twice.
   sourceKey    String?  @unique(map: "JournalEntries_sourceKey_key") @db.VarChar(200)
-  /// Plain reference (no FK): the books outlive deleted operational records.
+  /// Plain reference (no FK). An account purge removes these entries, unless their period is closed.
   bookingId    Int?
   reference    String?  @db.VarChar(255)
   reversalOfId String?  @unique(map: "JournalEntries_reversalOfId_key") @db.VarChar(40)

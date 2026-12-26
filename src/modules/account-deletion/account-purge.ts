@@ -1,5 +1,7 @@
 import { Prisma } from '../../generated/prisma/client';
 import { UserRole } from '../../common/enums/user-role.enum';
+import { ACCOUNTING_SETTING_KEY } from '../accounting/accounting.constants';
+import { recalculateRoleRating } from '../reviews/review-rating.util';
 
 type Tx = Prisma.TransactionClient;
 type MarketplaceRole = UserRole.Customer | UserRole.Tasker;
@@ -19,6 +21,12 @@ export interface PurgeSummary {
   withdrawals: number;
   /** Other users whose wallet / payable balances were rebalanced because shared ledger rows were removed. */
   counterpartiesRebalanced: number[];
+  /** Other users whose rating was recalculated because a review they received was removed. */
+  counterpartiesRerated: number[];
+  /** Automatic accounting entries removed together with the records they were posted from. */
+  journalEntries: number;
+  /** Entries left in place because at least one of them is in a closed accounting period. */
+  journalEntriesKept: number;
 }
 
 export interface PurgeResult {
@@ -37,6 +45,9 @@ export interface PurgeResult {
  * Bookings are shared with a counterparty (the other Customer/Tasker). When their ledger rows
  * are removed, the deltas those rows applied are reversed on the counterparty's wallet /
  * platform account, so every remaining balance still equals the sum of its remaining ledger.
+ *
+ * The people reviewed on those bookings get their rating recalculated, and the automatic
+ * accounting entries posted from the removed records go too (unless their period is closed).
  *
  * No provider (Stripe) calls are made: authorized-but-uncaptured intents are left to expire.
  * Must run inside the caller's transaction, after the user row is locked.
@@ -129,6 +140,12 @@ export async function purgeMarketplaceRoleData(
   });
   const receivableIds = receivables.map((row) => row.id);
 
+  const reviewed = await tx.review.findMany({
+    where: { bookingId: inBookings, revieweeId: { not: userId } },
+    select: { revieweeId: true, revieweeRole: true },
+    distinct: ['revieweeId', 'revieweeRole'],
+  });
+
   // ---- Ledgers (reverse deltas on whoever's balance they moved) ----
   const customerLedgerWhere: Prisma.CustomerWalletLedgerEntryWhereInput = {
     OR: [
@@ -153,6 +170,24 @@ export async function purgeMarketplaceRoleData(
       ...(isCustomer ? [] : [{ taskerId: userId }]),
     ],
   };
+
+  // PaymentTransaction.customerId is the paying user: a Tasker's own CMI deposit
+  // payments are stored under their id too.
+  const paymentWhere: Prisma.PaymentTransactionWhereInput = {
+    OR: [{ bookingId: inBookings }, { customerId: userId }],
+  };
+
+  // The books point at these records by source key, so they must be read before the rows go.
+  const journal = await purgeJournalEntries(
+    tx,
+    bookingIds,
+    await journalSourceKeys(tx, userId, isCustomer, {
+      customerLedgerWhere,
+      taskerLedgerWhere,
+      platformLedgerWhere,
+      paymentWhere,
+    }),
+  );
 
   const customerDeltas = await tx.customerWalletLedgerEntry.groupBy({
     by: ['customerId'],
@@ -241,16 +276,13 @@ export async function purgeMarketplaceRoleData(
   // plus a Tasker's signup deposit, all RESTRICT the rows deleted below.
   await tx.invoice.deleteMany({ where: { OR: [{ bookingId: inBookings }, { billedToId: userId }] } });
   if (!isCustomer) await tx.taskerDeposit.deleteMany({ where: { taskerId: userId } });
-  // PaymentTransaction.customerId is the paying user: a Tasker's own CMI deposit
-  // payments are stored under their id too.
-  const paymentsDeleted = await tx.paymentTransaction.deleteMany({
-    where: { OR: [{ bookingId: inBookings }, { customerId: userId }] },
-  });
+  const paymentsDeleted = await tx.paymentTransaction.deleteMany({ where: paymentWhere });
   await tx.disputeCashRefund.deleteMany({ where: { complaint: { bookingId: inBookings } } });
   const disputesDeleted = await tx.taskComplaint.deleteMany({ where: { bookingId: inBookings } });
   await tx.stripeChargeback.deleteMany({ where: { bookingId: inBookings } });
   await tx.bookingWorkProof.deleteMany({ where: { bookingId: inBookings } });
   const reviewsDeleted = await tx.review.deleteMany({ where: { bookingId: inBookings } });
+  const rerated = await recalculateCounterpartyRatings(tx, reviewed);
   await tx.conversationCall.deleteMany({ where: { bookingId: inBookings } });
 
   // Messages have RESTRICT on senderId; removing the conversations cascades them.
@@ -299,7 +331,105 @@ export async function purgeMarketplaceRoleData(
       taskerEarnings: earningsDeleted.count,
       withdrawals,
       counterpartiesRebalanced: [...rebalanced].sort((a, b) => a - b),
+      counterpartiesRerated: rerated,
+      journalEntries: journal.deleted,
+      journalEntriesKept: journal.kept,
     },
     assetSources,
   };
+}
+
+interface JournalSourceFilters {
+  customerLedgerWhere: Prisma.CustomerWalletLedgerEntryWhereInput;
+  taskerLedgerWhere: Prisma.TaskerWalletLedgerEntryWhereInput;
+  platformLedgerWhere: Prisma.TaskerPlatformLedgerEntryWhereInput;
+  paymentWhere: Prisma.PaymentTransactionWhereInput;
+}
+
+/** Source keys (see AccountingPostingService) of every record this purge is about to remove. */
+async function journalSourceKeys(
+  tx: Tx,
+  userId: number,
+  isCustomer: boolean,
+  filters: JournalSourceFilters,
+): Promise<string[]> {
+  const select = { id: true } as const;
+  const keys: string[] = [];
+  const add = (prefix: string, rows: Array<{ id: string }>) =>
+    keys.push(...rows.map((row) => `${prefix}:${row.id}`));
+
+  add('cwl', await tx.customerWalletLedgerEntry.findMany({ where: filters.customerLedgerWhere, select }));
+  add('twl', await tx.taskerWalletLedgerEntry.findMany({ where: filters.taskerLedgerWhere, select }));
+  add('tpl', await tx.taskerPlatformLedgerEntry.findMany({ where: filters.platformLedgerWhere, select }));
+  add('pay', await tx.paymentTransaction.findMany({ where: filters.paymentWhere, select }));
+  if (isCustomer) {
+    add('cwd', await tx.customerWithdrawal.findMany({ where: { customerId: userId }, select }));
+    return keys;
+  }
+
+  const taskerId = userId;
+  add('stl', await tx.taskerPlatformSettlement.findMany({ where: { taskerId }, select }));
+  const deposits = await tx.taskerDeposit.findMany({ where: { taskerId }, select });
+  add('dep-paid', deposits);
+  add('dep-refund', deposits);
+  add('plan-card-refund', await tx.taskerSubscription.findMany({ where: { taskerId }, select }));
+  // Plan charges are keyed by the charge reference, and only the latest renewal's reference is
+  // kept on the subscription; earlier renewals are found through the entry's own memo.
+  const plans = await tx.journalEntry.findMany({
+    where: { sourceType: 'tasker_plan_card', memo: { contains: `(Tasker #${taskerId})` } },
+    select: { sourceKey: true },
+  });
+  keys.push(...plans.flatMap((plan) => (plan.sourceKey ? [plan.sourceKey] : [])));
+  return keys;
+}
+
+/**
+ * Removes the automatic entries posted from purged records. Each entry balances on its own, so
+ * the books stay balanced. Closed periods are final: if any entry falls in one, all of the
+ * account's entries are kept, because removing only the open half would misstate the balances.
+ */
+export async function purgeJournalEntries(
+  tx: Tx,
+  bookingIds: number[],
+  sourceKeys: string[],
+): Promise<{ deleted: number; kept: number }> {
+  const entries = await tx.journalEntry.findMany({
+    where: {
+      source: 'auto',
+      OR: [{ bookingId: { in: bookingIds } }, { sourceKey: { in: sourceKeys } }],
+    },
+    select: { id: true, entryDate: true },
+  });
+  if (entries.length === 0) return { deleted: 0, kept: 0 };
+
+  const setting = await tx.platformSetting.findUnique({ where: { key: ACCOUNTING_SETTING_KEY } });
+  const closedThrough = (setting?.value as { booksClosedThrough?: string | null } | null)?.booksClosedThrough;
+  if (closedThrough) {
+    const lockedThrough = new Date(`${closedThrough}T00:00:00.000Z`);
+    if (entries.some((entry) => entry.entryDate <= lockedThrough)) return { deleted: 0, kept: entries.length };
+  }
+
+  // Journal lines cascade with their entry.
+  const { count } = await tx.journalEntry.deleteMany({ where: { id: { in: entries.map((entry) => entry.id) } } });
+  return { deleted: count, kept: 0 };
+}
+
+/** Recalculates the rating of everyone who lost a review; returns their ids. */
+export async function recalculateCounterpartyRatings(
+  tx: Tx,
+  reviewed: Array<{ revieweeId: number; revieweeRole: string }>,
+): Promise<number[]> {
+  const rerated = new Set<number>();
+  for (const { revieweeId, revieweeRole } of reviewed) {
+    const role = revieweeRole === 'customer' ? UserRole.Customer : UserRole.Tasker;
+    const where = { userId: revieweeId };
+    const profile =
+      role === UserRole.Customer
+        ? await tx.customerProfile.findUnique({ where, select: { userId: true } })
+        : await tx.taskerProfile.findUnique({ where, select: { userId: true } });
+    if (!profile) continue;
+    await recalculateRoleRating(tx, revieweeId, role);
+    rerated.add(revieweeId);
+  }
+  return [...rerated].sort((a, b) => a - b);
 }
