@@ -59,6 +59,15 @@ import type {
   WalletView,
 } from './payments.types';
 import { StripeService } from './stripe.service';
+import {
+  chargedAmount,
+  COUNTS_AGAINST_CHARGE,
+  DISPUTE_REFUND_PREFIX,
+  hasRefundableCharge,
+  planRefundParts,
+  refundParts,
+  type RefundPart,
+} from './dispute-refund.util';
 import { bookingRef } from '../../common/utils/booking-ref.util';
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -1220,6 +1229,9 @@ export class PaymentsService {
     ) {
       return { bookingId, status: booking.paymentStatus };
     }
+    // Refunded in full by a dispute, or settled first and partly refunded later: nothing left to charge.
+    // (A prepaid booking partly refunded before completion still has to be settled below.)
+    if (this.isClosedByRefund(booking)) return { bookingId, status: booking.paymentStatus };
     if (booking.complaints.length > 0) {
       await this.prisma.booking.update({
         where: { id: bookingId },
@@ -1359,6 +1371,13 @@ export class PaymentsService {
     return this.createStripeBookingCharge(bookingId, totalAmount, serviceAmount + tipAmount);
   }
 
+  private isClosedByRefund(booking: { paymentStatus: string; totalChargedAmount: Prisma.Decimal | null }): boolean {
+    return (
+      booking.paymentStatus === PAYMENT_STATUS.Refunded ||
+      (booking.paymentStatus === PAYMENT_STATUS.PartiallyRefunded && booking.totalChargedAmount !== null)
+    );
+  }
+
   /**
    * Settles a booking whose acceptance prepayment covers the real total.
    * `finalTotal` is what the customer actually owes (same formula as a cash
@@ -1377,7 +1396,23 @@ export class PaymentsService {
       if (!booking.capturedAt || booking.capturedAmount === null) {
         throw new ConflictException('This booking has no acceptance-time capture');
       }
-      if (booking.paymentStatus === PAYMENT_STATUS.Paid) return { bookingId, status: PAYMENT_STATUS.Paid, cardRefundPending: false };
+      if (booking.paymentStatus === PAYMENT_STATUS.Paid || this.isClosedByRefund(booking)) {
+        return { bookingId, status: booking.paymentStatus, cardRefundPending: false };
+      }
+      // A dispute may already have returned part of the prepayment; never send back more than is left.
+      const disputeRefunds = await transaction.paymentTransaction.aggregate({
+        where: {
+          bookingId,
+          kind: PAYMENT_TRANSACTION_KIND.Refund,
+          status: { in: ['processing', 'pending', 'succeeded'] },
+          idempotencyKey: { startsWith: DISPUTE_REFUND_PREFIX },
+        },
+        _sum: { amount: true },
+      });
+      const unused = Math.min(
+        unusedAmount,
+        roundMoney(Number(booking.capturedAmount) - Number(disputeRefunds._sum.amount ?? 0)),
+      );
       await transaction.booking.update({
         where: { id: bookingId },
         data: { paymentStatus: PAYMENT_STATUS.Paid, totalChargedAmount: moneyString(finalTotal), paidAt: new Date(), paymentFailureReason: null },
@@ -1387,10 +1422,10 @@ export class PaymentsService {
         booking.paymentCurrency, `acceptance-capture:${bookingId}`,
       );
       await this.referrals.qualifyPaidBooking(transaction, booking.id);
-      const refund = unusedAmount > 0.005
-        ? await this.refundUnusedPrepayment(transaction, booking, unusedAmount)
+      const refund = unused > 0.005
+        ? await this.refundUnusedPrepayment(transaction, booking, unused)
         : 'none';
-      await this.enqueuePaymentUpdate(bookingId, booking.status, unusedAmount > 0.005 ? 'unused_prepayment_refunded' : 'no_overtime_payment_due', transaction, { paymentStatus: PAYMENT_STATUS.Paid });
+      await this.enqueuePaymentUpdate(bookingId, booking.status, unused > 0.005 ? 'unused_prepayment_refunded' : 'no_overtime_payment_due', transaction, { paymentStatus: PAYMENT_STATUS.Paid });
       return { bookingId, status: PAYMENT_STATUS.Paid, cardRefundPending: refund === 'card_refund_pending' };
     });
     if (result.cardRefundPending) await this.processUnusedPrepaymentRefund(bookingId);
@@ -1671,6 +1706,13 @@ export class PaymentsService {
     if (booking.status !== 'completed') {
       throw new ConflictException('Payment retry is available only after task completion');
     }
+    if (
+      booking.paymentStatus === PAYMENT_STATUS.Paid ||
+      booking.paymentStatus === PAYMENT_STATUS.CashConfirmed ||
+      this.isClosedByRefund(booking)
+    ) {
+      return { bookingId, status: booking.paymentStatus };
+    }
     if (dto.paymentMethodId) {
       await this.assertPaymentMethodOwnedByCustomer(customerId, dto.paymentMethodId);
       await this.prisma.booking.update({
@@ -1679,7 +1721,7 @@ export class PaymentsService {
           stripePaymentMethodId: dto.paymentMethodId,
           paymentSource: PAYMENT_SOURCE.Stripe,
           paymentStatus: PAYMENT_STATUS.Ready,
-          stripePaymentIntentId: null,
+          // stripePaymentIntentId is kept: the new card re-confirms that same PaymentIntent.
           paymentFailureReason: null,
         },
       });
@@ -1719,14 +1761,12 @@ export class PaymentsService {
       await transaction.$queryRaw`SELECT "id" FROM "Bookings" WHERE "id" = ${input.bookingId} FOR UPDATE`;
       const booking = await transaction.booking.findUnique({ where: { id: input.bookingId } });
       if (!booking) throw new NotFoundException('Booking not found');
-      if (!booking.totalChargedAmount || Number(booking.totalChargedAmount) <= 0) {
+      // Prepaid bookings are refundable from the moment they are paid, not only once settled.
+      const charged = chargedAmount(booking);
+      if (charged <= 0) {
         throw new ConflictException('This booking has no settled charge that can be refunded');
       }
-      if (
-        ![PAYMENT_STATUS.Paid, PAYMENT_STATUS.PartiallyRefunded].includes(
-          booking.paymentStatus as never,
-        )
-      ) {
+      if (!hasRefundableCharge(booking)) {
         throw new ConflictException('Only paid or partially refunded bookings can be refunded');
       }
 
@@ -1735,11 +1775,12 @@ export class PaymentsService {
           bookingId: booking.id,
           kind: PAYMENT_TRANSACTION_KIND.Refund,
           status: { in: ['processing', 'pending', 'succeeded'] },
+          ...COUNTS_AGAINST_CHARGE,
         },
         _sum: { amount: true },
       });
       const refundable = roundMoney(
-        Number(booking.totalChargedAmount) - Number(priorRefunds._sum.amount ?? 0),
+        charged - Number(priorRefunds._sum.amount ?? 0),
       );
       if (requestedAmount > refundable + 0.0001) {
         throw new ConflictException(
@@ -1752,7 +1793,26 @@ export class PaymentsService {
       });
       if (!resolution) throw new NotFoundException('Dispute resolution not found');
 
-      const idempotencyKey = `dispute-refund:${input.resolutionId}`;
+      // The money can sit on several charges: the acceptance prepayment, the overtime
+      // charge, or (older bookings) only the PaymentIntent saved on the booking.
+      const charges = await transaction.paymentTransaction.findMany({
+        where: { bookingId: booking.id, kind: PAYMENT_TRANSACTION_KIND.BookingCharge, status: 'succeeded' },
+        select: { provider: true, providerReference: true, amount: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      const stripeReferences = new Set(
+        charges.flatMap((row) => (row.provider === 'stripe' && row.providerReference ? [row.providerReference] : [])),
+      );
+      if (booking.totalChargedAmount !== null && booking.stripePaymentIntentId) {
+        stripeReferences.add(booking.stripePaymentIntentId);
+      }
+      const walletCharged = roundMoney(
+        charges.reduce((sum, row) => sum + (row.provider === 'internal_wallet' ? Number(row.amount) : 0), 0),
+      );
+      const fromWallet =
+        stripeReferences.size === 0 && (walletCharged > 0 || booking.paymentSource === PAYMENT_SOURCE.Wallet);
+
+      const idempotencyKey = `${DISPUTE_REFUND_PREFIX}${input.resolutionId}`;
       let payment = await transaction.paymentTransaction.findUnique({
         where: { idempotencyKey },
       });
@@ -1762,8 +1822,7 @@ export class PaymentsService {
             customerId: booking.customerId,
             bookingId: booking.id,
             kind: PAYMENT_TRANSACTION_KIND.Refund,
-            provider:
-              booking.paymentSource === PAYMENT_SOURCE.Wallet ? 'internal_wallet' : 'stripe',
+            provider: fromWallet ? 'internal_wallet' : 'stripe',
             status: 'processing',
             amount: moneyString(requestedAmount),
             currency: booking.paymentCurrency,
@@ -1787,19 +1846,20 @@ export class PaymentsService {
           },
         });
       }
-      return { booking, payment, refundable, idempotencyKey };
+      return { booking, payment, idempotencyKey, fromWallet, stripeReferences: [...stripeReferences], walletCharged };
     });
 
     if (prepared.payment.status === 'succeeded') {
       return this.refundResult(prepared.payment, input.resolutionId);
     }
 
-    if (prepared.booking.paymentSource === PAYMENT_SOURCE.Wallet) {
+    if (prepared.fromWallet) {
       const settled = await this.settleWalletDisputeRefund(prepared.payment.id, input.resolutionId);
+      await this.settleAfterDisputeRefund(input.bookingId);
       return this.refundResult(settled, input.resolutionId);
     }
 
-    if (!prepared.booking.stripePaymentIntentId) {
+    if (prepared.stripeReferences.length === 0) {
       await this.failDisputeRefund(
         prepared.payment.id,
         input.resolutionId,
@@ -1810,37 +1870,122 @@ export class PaymentsService {
       );
     }
 
-    let refund: Stripe.Refund;
+    let updated = prepared.payment;
+    let submitted = 0;
+    let parts: RefundPart[];
     try {
-      if (prepared.payment.providerReference) {
-        refund = await this.stripeProvider
-          .client()
-          .refunds.retrieve(prepared.payment.providerReference);
-      } else {
-        refund = await this.stripeProvider.client().refunds.create(
-          {
-            payment_intent: prepared.booking.stripePaymentIntentId,
-            amount: toMinorUnits(requestedAmount),
-            metadata: {
-              latacheBookingId: String(prepared.booking.id),
-              latacheComplaintId: input.complaintId,
-              latacheResolutionId: input.resolutionId,
-              latachePaymentTransactionId: prepared.payment.id,
-            },
-          },
-          { idempotencyKey: prepared.idempotencyKey },
-        );
-      }
+      parts = await this.prepareStripeRefundParts(
+        prepared.payment,
+        prepared.stripeReferences,
+        prepared.walletCharged,
+        requestedAmount,
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Stripe refund request failed';
       await this.failDisputeRefund(prepared.payment.id, input.resolutionId, message);
       throw error;
     }
+    for (const [index, part] of parts.entries()) {
+      if (part.provider !== 'stripe') continue;
+      let refund: Stripe.Refund;
+      try {
+        refund = part.refundId
+          ? await this.stripeProvider.client().refunds.retrieve(part.refundId)
+          : await this.stripeProvider.client().refunds.create(
+              {
+                payment_intent: part.reference,
+                amount: toMinorUnits(part.amount),
+                metadata: {
+                  latacheBookingId: String(prepared.booking.id),
+                  latacheComplaintId: input.complaintId,
+                  latacheResolutionId: input.resolutionId,
+                  latachePaymentTransactionId: prepared.payment.id,
+                  latacheRefundPart: String(index),
+                },
+              },
+              { idempotencyKey: index === 0 ? prepared.idempotencyKey : `${prepared.idempotencyKey}:${index}` },
+            );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Stripe refund request failed';
+        if (submitted === 0) {
+          await this.failDisputeRefund(prepared.payment.id, input.resolutionId, message);
+          throw error;
+        }
+        // An earlier slice already went back to the customer: record what really happened.
+        updated = await this.prisma.$transaction((transaction) =>
+          this.applyRefundOutcome(transaction, prepared.payment.id, { index, refundId: null, providerStatus: 'failed', reason: message }),
+        );
+        continue;
+      }
+      submitted += 1;
+      // The provider refund now exists. Do not mark it failed if our local synchronization
+      // encounters a transient database error; the Stripe webhook can safely reconcile it.
+      updated = await this.syncStripeRefundState(refund, prepared.payment.id);
+    }
+    await this.settleAfterDisputeRefund(input.bookingId);
+    return this.refundResult(updated, input.resolutionId);
+  }
 
-    // The provider refund now exists. Do not mark it failed if our local synchronization
-    // encounters a transient database error; the Stripe webhook can safely reconcile it.
-    const transaction = await this.syncStripeRefundState(refund, prepared.payment.id);
-    return this.refundResult(transaction, input.resolutionId);
+  /** Decides which charge(s) a dispute refund comes from and stores the plan before any money moves. */
+  private async prepareStripeRefundParts(
+    payment: { id: string; providerReference: string | null; metadata: Prisma.JsonValue | null },
+    stripeReferences: string[],
+    walletCharged: number,
+    amount: number,
+  ): Promise<RefundPart[]> {
+    const stored = refundParts(payment.metadata);
+    if (stored.length > 0) return stored;
+    if (payment.providerReference) {
+      return [{ provider: 'stripe', reference: '', amount, status: 'processing', refundId: payment.providerReference }];
+    }
+    const stripe = this.stripeProvider.client();
+    // Stripe knows exactly how much of each charge is left (cancellation, unused-time and earlier refunds).
+    const charges = await Promise.all(
+      stripeReferences.map(async (reference) => {
+        const intent = await stripe.paymentIntents.retrieve(reference, { expand: ['latest_charge'] });
+        const charge = intent.latest_charge && typeof intent.latest_charge === 'object' ? intent.latest_charge : null;
+        const refunded = charge?.amount_refunded ?? 0;
+        return { reference, left: roundMoney(Math.max(0, intent.amount_received - refunded) / 100) };
+      }),
+    );
+    const parts = planRefundParts(charges, walletCharged, amount);
+    if (!parts) {
+      throw new ConflictException('The card payment for this booking does not have enough left to refund this amount');
+    }
+    await this.prisma.paymentTransaction.update({
+      where: { id: payment.id },
+      data: {
+        metadata: {
+          ...((payment.metadata as Prisma.JsonObject | null) ?? {}),
+          refundParts: parts as unknown as Prisma.InputJsonValue,
+        },
+      },
+    });
+    return parts;
+  }
+
+  /**
+   * A completed prepaid booking whose dispute ended in a partial refund still has to be
+   * settled so the Tasker is paid for the rest. The refund itself is already done, so a
+   * failure here is logged and never reported as a failed refund.
+   */
+  private async settleAfterDisputeRefund(bookingId: number): Promise<void> {
+    try {
+      const booking = await this.prisma.booking.findUnique({ where: { id: bookingId } });
+      if (
+        booking?.status !== 'completed' ||
+        !booking.capturedAt ||
+        booking.totalChargedAmount !== null ||
+        booking.paymentStatus !== PAYMENT_STATUS.PartiallyRefunded
+      ) {
+        return;
+      }
+      await this.finalizeCompletedBooking(bookingId);
+    } catch (error) {
+      this.logger.error(
+        `Settlement after the dispute refund of booking ${bookingId} failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async confirmManualCashDisputeRefund(
@@ -2151,37 +2296,7 @@ export class PaymentsService {
       const booking = await transaction.booking.findUniqueOrThrow({
         where: { id: payment.bookingId },
       });
-      await this.ensureCustomerWallet(booking.customerId, transaction);
-      await transaction.$queryRaw`
-        SELECT "customerId" FROM "CustomerWallets"
-        WHERE "customerId" = ${booking.customerId}
-        FOR UPDATE
-      `;
-
-      const ledgerKey = `dispute-refund:${resolutionId}:customer`;
-      const existingLedger = await transaction.customerWalletLedgerEntry.findUnique({
-        where: { idempotencyKey: ledgerKey },
-      });
-      if (!existingLedger) {
-        await transaction.customerWallet.update({
-          where: { customerId: booking.customerId },
-          data: { availableBalance: { increment: payment.amount } },
-        });
-        await transaction.customerWalletLedgerEntry.create({
-          data: {
-            customerId: booking.customerId,
-            bookingId: booking.id,
-            kind: CUSTOMER_WALLET_ENTRY_KIND.Refund,
-            status: 'settled',
-            amount: payment.amount,
-            balanceDelta: payment.amount,
-            currency: payment.currency,
-            description: `Dispute refund for booking ${bookingRef(booking.id)}`,
-            providerReference: `wallet-refund:${resolutionId}`,
-            idempotencyKey: ledgerKey,
-          },
-        });
-      }
+      await this.creditRefundToWallet(transaction, payment, Number(payment.amount));
 
       const updatedPayment = await transaction.paymentTransaction.update({
         where: { id: payment.id },
@@ -2205,65 +2320,25 @@ export class PaymentsService {
     });
   }
 
-  private async syncStripeRefundState(refund: Stripe.Refund, paymentTransactionId: string) {
-    return this.prisma.$transaction(async (transaction) => {
-      const payment = await transaction.paymentTransaction.findUnique({
-        where: { id: paymentTransactionId },
-      });
-      if (!payment) throw new NotFoundException('Refund transaction not found');
-      const status = this.mapRefundStatus(String(refund.status));
-      const updatedPayment = await transaction.paymentTransaction.update({
-        where: { id: payment.id },
-        data: {
-          providerReference: refund.id,
-          status,
-          failureReason: status === 'failed' ? `Stripe refund status: ${refund.status}` : null,
-        },
-      });
-      const resolution = await transaction.disputeResolution.findFirst({
-        where: { refundTransactionId: payment.id },
-      });
-      if (resolution) {
-        await transaction.disputeResolution.update({
-          where: { id: resolution.id },
-          data: {
-            providerRefundId: refund.id,
-            providerRefundStatus: String(refund.status),
-            status:
-              status === 'succeeded' ? 'processing' : status === 'failed' ? 'failed' : 'processing',
-            failureReason: status === 'failed' ? `Stripe refund status: ${refund.status}` : null,
-          },
-        });
-      }
-      if (status === 'succeeded' && payment.bookingId && resolution) {
-        const booking = await transaction.booking.findUniqueOrThrow({
-          where: { id: payment.bookingId },
-        });
-        await this.applyTaskerRefundClawback(transaction, booking, updatedPayment);
-        await this.updateBookingRefundStatus(transaction, booking.id);
-        await this.referrals.handleBookingRefund(transaction, booking.id);
-        await this.finalizeRefundResolution(
-          transaction,
-          resolution.id,
-          updatedPayment,
-          refund.id,
-          String(refund.status),
-        );
-      } else if (status === 'failed' && resolution) {
-        await this.failRefundResolutionInTransaction(
-          transaction,
-          resolution.id,
-          `Stripe refund status: ${refund.status}`,
-        );
-      }
-      return updatedPayment;
-    });
+  private syncStripeRefundState(refund: Stripe.Refund, paymentTransactionId: string) {
+    return this.prisma.$transaction((transaction) =>
+      this.applyRefundOutcome(transaction, paymentTransactionId, this.refundOutcome(refund)),
+    );
   }
 
+  private refundOutcome(refund: Stripe.Refund) {
+    return {
+      index: Number(refund.metadata?.latacheRefundPart ?? 0),
+      refundId: refund.id,
+      providerStatus: String(refund.status),
+    };
+  }
+
+  /** Returns the booking the refund belongs to, so the caller can settle it after commit. */
   private async handleRefundEvent(
     transaction: Prisma.TransactionClient,
     refund: Stripe.Refund,
-  ): Promise<void> {
+  ): Promise<number | null> {
     let payment = await transaction.paymentTransaction.findFirst({
       where: {
         kind: PAYMENT_TRANSACTION_KIND.Refund,
@@ -2279,29 +2354,104 @@ export class PaymentsService {
         });
       }
     }
-    if (!payment) return;
+    if (!payment) return null;
+    await this.applyRefundOutcome(transaction, payment.id, this.refundOutcome(refund));
+    return payment.bookingId;
+  }
 
-    const status = this.mapRefundStatus(String(refund.status));
+  /**
+   * Records the provider's answer for one refund (or one slice of a split refund) and,
+   * once every slice has an answer, applies the result to the dispute, the booking and
+   * the Tasker's earning. Safe to run again for the same answer (API call and webhook).
+   */
+  private async applyRefundOutcome(
+    transaction: Prisma.TransactionClient,
+    paymentTransactionId: string,
+    outcome: { index: number; refundId: string | null; providerStatus: string; reason?: string },
+  ) {
+    const found = await transaction.paymentTransaction.findUnique({
+      where: { id: paymentTransactionId },
+    });
+    if (!found) throw new NotFoundException('Refund transaction not found');
+    if (found.bookingId) {
+      await transaction.$queryRaw`SELECT "id" FROM "Bookings" WHERE "id" = ${found.bookingId} FOR UPDATE`;
+    }
+    const payment = await transaction.paymentTransaction.findUniqueOrThrow({
+      where: { id: paymentTransactionId },
+    });
+
+    const parts = refundParts(payment.metadata);
+    const split = parts.length > 1;
+    const mapped = this.mapRefundStatus(outcome.providerStatus);
+    const previous = split ? parts[outcome.index]?.status : payment.status;
+    // Webhooks can arrive late or out of order: a finished refund never goes back to processing.
+    if (previous === 'succeeded' && mapped === 'processing') return payment;
+
+    let status = mapped;
+    let amount = Number(payment.amount);
+    let reference = outcome.refundId ?? payment.providerReference;
+    let failureReason =
+      mapped === 'failed' ? (outcome.reason ?? `Stripe refund status: ${outcome.providerStatus}`) : null;
+    let shortfall = 0;
+    if (split) {
+      const part = parts[outcome.index];
+      if (part) {
+        part.status = mapped;
+        part.refundId = outcome.refundId ?? part.refundId;
+      }
+      const card = parts.filter((item) => item.provider === 'stripe');
+      const refundedParts = card.filter((item) => item.status === 'succeeded');
+      status = card.some((item) => item.status === 'pending' || item.status === 'processing')
+        ? 'processing'
+        : refundedParts.length > 0
+          ? 'succeeded'
+          : 'failed';
+      if (status === 'succeeded') {
+        for (const item of parts) {
+          if (item.provider !== 'internal_wallet') continue;
+          await this.creditRefundToWallet(transaction, payment, item.amount);
+          item.status = 'succeeded';
+        }
+        const requested = roundMoney(parts.reduce((sum, item) => sum + item.amount, 0));
+        amount = roundMoney(parts.reduce((sum, item) => sum + (item.status === 'succeeded' ? item.amount : 0), 0));
+        shortfall = roundMoney(requested - amount);
+        if (shortfall <= 0) failureReason = null;
+      } else if (status === 'processing') {
+        failureReason = null;
+      }
+      reference = card.find((item) => item.refundId)?.refundId ?? null;
+    }
+
     const updatedPayment = await transaction.paymentTransaction.update({
       where: { id: payment.id },
       data: {
-        providerReference: refund.id,
+        providerReference: reference,
         status,
-        failureReason: status === 'failed' ? `Stripe refund status: ${refund.status}` : null,
+        failureReason: failureReason?.slice(0, 1000) ?? null,
+        ...(split
+          ? {
+              amount: moneyString(amount),
+              metadata: {
+                ...((payment.metadata as Prisma.JsonObject | null) ?? {}),
+                refundParts: parts as unknown as Prisma.InputJsonValue,
+              },
+            }
+          : {}),
       },
     });
     const resolution = await transaction.disputeResolution.findFirst({
       where: { refundTransactionId: payment.id },
     });
-    if (!resolution) return;
+    // Already applied by the other of the two callers (API call or webhook).
+    if (!resolution || (resolution.status === 'applied' && status !== 'failed')) return updatedPayment;
 
     await transaction.disputeResolution.update({
       where: { id: resolution.id },
       data: {
-        providerRefundId: refund.id,
-        providerRefundStatus: String(refund.status),
+        providerRefundId: reference,
+        providerRefundStatus: outcome.providerStatus,
         status: status === 'failed' ? 'failed' : 'processing',
-        failureReason: status === 'failed' ? `Stripe refund status: ${refund.status}` : null,
+        failureReason: status === 'failed' ? (failureReason?.slice(0, 1000) ?? null) : null,
       },
     });
 
@@ -2312,20 +2462,64 @@ export class PaymentsService {
       await this.applyTaskerRefundClawback(transaction, booking, updatedPayment);
       await this.updateBookingRefundStatus(transaction, booking.id);
       await this.referrals.handleBookingRefund(transaction, booking.id);
-      await this.finalizeRefundResolution(
-        transaction,
-        resolution.id,
-        updatedPayment,
-        refund.id,
-        String(refund.status),
-      );
+      await this.finalizeRefundResolution(transaction, resolution.id, updatedPayment, reference, 'succeeded');
+      if (shortfall > 0) {
+        await this.notifications.create(
+          resolution.actorId,
+          {
+            category: 'system',
+            type: 'dispute_refund_failed',
+            title: 'Dispute refund incomplete',
+            body: `${payment.currency} ${amount.toFixed(2)} was refunded, but ${payment.currency} ${shortfall.toFixed(2)} could not be. ${failureReason ?? ''}`.trim().slice(0, 500),
+            entityType: 'dispute',
+            entityId: resolution.complaintId,
+          },
+          transaction,
+        );
+      }
     } else if (status === 'failed') {
       await this.failRefundResolutionInTransaction(
         transaction,
         resolution.id,
-        `Stripe refund status: ${refund.status}`,
+        failureReason ?? `Stripe refund status: ${outcome.providerStatus}`,
       );
     }
+    return updatedPayment;
+  }
+
+  /** Credits a refund to the customer's Latache wallet, once per refund transaction. */
+  private async creditRefundToWallet(
+    transaction: Prisma.TransactionClient,
+    payment: { customerId: number; bookingId: number | null; idempotencyKey: string; currency: string },
+    amount: number,
+  ): Promise<void> {
+    if (!payment.bookingId) return;
+    await this.ensureCustomerWallet(payment.customerId, transaction);
+    await transaction.$queryRaw`
+      SELECT "customerId" FROM "CustomerWallets"
+      WHERE "customerId" = ${payment.customerId}
+      FOR UPDATE
+    `;
+    const idempotencyKey = `${payment.idempotencyKey}:customer`;
+    if (await transaction.customerWalletLedgerEntry.findUnique({ where: { idempotencyKey } })) return;
+    await transaction.customerWallet.update({
+      where: { customerId: payment.customerId },
+      data: { availableBalance: { increment: moneyString(amount) } },
+    });
+    await transaction.customerWalletLedgerEntry.create({
+      data: {
+        customerId: payment.customerId,
+        bookingId: payment.bookingId,
+        kind: CUSTOMER_WALLET_ENTRY_KIND.Refund,
+        status: 'settled',
+        amount: moneyString(amount),
+        balanceDelta: moneyString(amount),
+        currency: payment.currency,
+        description: `Dispute refund for booking ${bookingRef(payment.bookingId)}`,
+        providerReference: `wallet-refund:${payment.idempotencyKey.slice(DISPUTE_REFUND_PREFIX.length)}`,
+        idempotencyKey,
+      },
+    });
   }
 
   private async applyTaskerRefundClawback(
@@ -2343,6 +2537,9 @@ export class PaymentsService {
     if (await this.taskerFinance.applyRefundAdjustment(transaction, booking, refundPayment)) {
       return;
     }
+    // Refunded before the job was settled: the Tasker has no earning to take back yet.
+    // creditTaskerWallet() applies this refund when the earning is created.
+    if (booking.totalChargedAmount === null) return;
     const earningTotal = roundMoney(Number(booking.serviceAmount ?? 0) + Number(booking.tipAmount));
     if (earningTotal <= 0) return;
 
@@ -2369,6 +2566,7 @@ export class PaymentsService {
         bookingId: booking.id,
         kind: PAYMENT_TRANSACTION_KIND.Refund,
         status: 'succeeded',
+        ...COUNTS_AGAINST_CHARGE,
       },
       _sum: { amount: true },
     });
@@ -2437,11 +2635,12 @@ export class PaymentsService {
         bookingId,
         kind: PAYMENT_TRANSACTION_KIND.Refund,
         status: 'succeeded',
+        ...COUNTS_AGAINST_CHARGE,
       },
       _sum: { amount: true },
     });
     const totalRefunded = roundMoney(Number(refunds._sum.amount ?? 0));
-    const totalCharged = roundMoney(Number(booking.totalChargedAmount ?? 0));
+    const totalCharged = chargedAmount(booking);
     await transaction.booking.update({
       where: { id: bookingId },
       data: {
@@ -2658,8 +2857,9 @@ export class PaymentsService {
   }
 
   async handleStripeEvent(event: Stripe.Event): Promise<{ received: true; duplicate: boolean }> {
+    let refundedBookingId: number | null = null;
     try {
-      return await this.prisma.$transaction(async (transaction) => {
+      const result = await this.prisma.$transaction(async (transaction) => {
         await transaction.stripeWebhookEvent.create({
           data: { id: event.id, type: event.type },
         });
@@ -2684,7 +2884,7 @@ export class PaymentsService {
           event.type === 'refund.updated' ||
           event.type === 'refund.failed'
         ) {
-          await this.handleRefundEvent(transaction, event.data.object as Stripe.Refund);
+          refundedBookingId = await this.handleRefundEvent(transaction, event.data.object as Stripe.Refund);
         } else if (
           event.type === 'charge.dispute.created' ||
           event.type === 'charge.dispute.updated' ||
@@ -2699,6 +2899,8 @@ export class PaymentsService {
 
         return { received: true as const, duplicate: false };
       });
+      if (refundedBookingId !== null) await this.settleAfterDisputeRefund(refundedBookingId);
+      return result;
     } catch (error) {
       if (hasPrismaErrorCode(error, 'P2002')) {
         return { received: true, duplicate: true };
@@ -2720,9 +2922,11 @@ export class PaymentsService {
     let booking = paymentIntentId
       ? await transaction.booking.findFirst({ where: { stripePaymentIntentId: paymentIntentId } })
       : null;
-    if (!booking && chargeId) {
+    // Acceptance prepayments are only recorded in PaymentTransactions, not on the booking.
+    const references = [paymentIntentId, chargeId].filter((value): value is string => value !== null);
+    if (!booking && references.length > 0) {
       const chargeTransaction = await transaction.paymentTransaction.findFirst({
-        where: { provider: 'stripe', providerReference: chargeId, bookingId: { not: null } },
+        where: { provider: 'stripe', providerReference: { in: references }, bookingId: { not: null } },
         select: { bookingId: true },
       });
       if (chargeTransaction?.bookingId) {
@@ -2996,13 +3200,14 @@ export class PaymentsService {
       SELECT "id" FROM "Bookings" WHERE "id" = ${bookingId} FOR UPDATE
     `;
     const booking = await transaction.booking.findUnique({ where: { id: bookingId } });
-    if (!booking || booking.stripePaymentIntentId !== intent.id) {
-      throw new NotFoundException('Booking payment record not found');
-    }
-
     const paymentRow = await transaction.paymentTransaction.findFirst({
       where: { bookingId, providerReference: intent.id },
     });
+    // The charge record proves the intent belongs to this booking even if the booking lost
+    // its own reference (older retries cleared it before charging the same intent again).
+    if (!booking || (booking.stripePaymentIntentId !== intent.id && !paymentRow)) {
+      throw new NotFoundException('Booking payment record not found');
+    }
     const existingEarning = await transaction.taskerEarning.findUnique({
       where: { bookingId },
       select: { id: true },
@@ -3051,6 +3256,7 @@ export class PaymentsService {
       where: { id: bookingId },
       data: {
         paymentStatus: PAYMENT_STATUS.Paid,
+        stripePaymentIntentId: intent.id,
         totalChargedAmount: moneyString(totalChargedAmount),
         paidAt: new Date(),
         paymentFailureReason: null,
@@ -3312,6 +3518,7 @@ export class PaymentsService {
         await transaction.booking.update({
           where: { id: bookingId },
           data: {
+            stripePaymentIntentId: intent.id,
             paymentStatus: this.mapStripeIntentStatus(intent.status),
             paymentFailureReason: null,
           },
@@ -3342,6 +3549,7 @@ export class PaymentsService {
           await transaction.booking.update({
             where: { id: bookingId },
             data: {
+              stripePaymentIntentId: intent.id,
               paymentStatus: this.mapStripeIntentStatus(intent.status),
               paymentFailureReason: failureReason,
             },
@@ -3376,8 +3584,8 @@ export class PaymentsService {
       `;
       if (rows.length === 0) throw new NotFoundException('Booking not found');
       const booking = await transaction.booking.findUniqueOrThrow({ where: { id: bookingId } });
-      if (booking.paymentStatus === PAYMENT_STATUS.Paid) {
-        return { bookingId, status: PAYMENT_STATUS.Paid };
+      if (booking.paymentStatus === PAYMENT_STATUS.Paid || this.isClosedByRefund(booking)) {
+        return { bookingId, status: booking.paymentStatus };
       }
 
       await this.ensureCustomerWallet(booking.customerId, transaction);
@@ -3502,6 +3710,34 @@ export class PaymentsService {
       settledAt: new Date(),
       transaction,
     });
+
+    // A card dispute opened before this earning existed must still hold it.
+    const chargeback = await transaction.stripeChargeback.findFirst({
+      where: {
+        bookingId,
+        status: { in: ['warning_needs_response', 'warning_under_review', 'needs_response', 'under_review', 'lost'] },
+      },
+      select: { id: true },
+    });
+    if (chargeback) {
+      await this.taskerFinance.blockForDispute(bookingId, `Stripe chargeback ${chargeback.id} is active`, transaction);
+    }
+
+    // Dispute refunds paid out of the prepayment before the job was settled now reduce the earning.
+    const earlierRefunds = await transaction.paymentTransaction.findMany({
+      where: {
+        bookingId,
+        kind: PAYMENT_TRANSACTION_KIND.Refund,
+        status: 'succeeded',
+        idempotencyKey: { startsWith: DISPUTE_REFUND_PREFIX },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (earlierRefunds.length === 0) return;
+    for (const refund of earlierRefunds) {
+      await this.applyTaskerRefundClawback(transaction, booking, refund);
+    }
+    await this.updateBookingRefundStatus(transaction, bookingId);
   }
 
   /**

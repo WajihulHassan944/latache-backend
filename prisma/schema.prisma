@@ -1015,6 +1015,9 @@ model Booking {
   cancelledByRole           String?   @db.VarChar(32)
   cancellationReason        String?   @db.VarChar(1000)
   rescheduledAt             DateTime? @db.Timestamptz(6)
+  /// Set when the booking goes back to pending (reschedule, admin reassignment): the Tasker
+  /// response window counts from here. null = still the original request (createdAt).
+  pendingSince              DateTime? @db.Timestamptz(6)
   customerReminderSentAt    DateTime? @db.Timestamptz(6)
   reminder24hSentAt         DateTime? @db.Timestamptz(6)
   reminder1hSentAt          DateTime? @db.Timestamptz(6)

@@ -1,3 +1,4 @@
+import { COUNTS_AGAINST_CHARGE } from '../../payments/dispute-refund.util';
 import {
   BadRequestException,
   ConflictException,
@@ -745,7 +746,7 @@ export class ReferralsService {
     });
     if (referrals.length === 0) return;
     const refunds = await transaction.paymentTransaction.aggregate({
-      where: { bookingId, kind: 'refund', status: 'succeeded' },
+      where: { bookingId, kind: 'refund', status: 'succeeded', ...COUNTS_AGAINST_CHARGE },
       _sum: { amount: true },
     });
     const remaining = roundMoney(
@@ -861,7 +862,7 @@ export class ReferralsService {
     if (disputes > 0 || providerDisputes > 0) return false;
     const snapshot = this.snapshot(reward.referral);
     const refunds = await transaction.paymentTransaction.aggregate({
-      where: { bookingId: reward.bookingId, kind: 'refund', status: 'succeeded' },
+      where: { bookingId: reward.bookingId, kind: 'refund', status: 'succeeded', ...COUNTS_AGAINST_CHARGE },
       _sum: { amount: true },
     });
     const remaining = roundMoney(

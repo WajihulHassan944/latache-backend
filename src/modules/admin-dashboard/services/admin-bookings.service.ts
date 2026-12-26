@@ -9,6 +9,13 @@ import { UserRole } from '../../../common/enums/user-role.enum';
 import { PrismaService } from '../../../database/prisma.service';
 import { AdminAuditService } from '../../admin-audit/admin-audit.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import {
+  claimAvailabilityRange,
+  coveringAvailability,
+  LIVE_BOOKING_STATUSES,
+} from '../../bookings/booking-availability.util';
+import { dateOnlyFromDate } from '../../../common/utils/date.util';
+import { parseTimeToMinutes, rangesOverlap } from '../../../common/utils/time.util';
 import { PAYMENT_STATUS } from '../../payments/payments.constants';
 import { PaymentsService } from '../../payments/payments.service';
 import { RealtimeOutboxService } from '../../realtime/realtime-outbox.service';
@@ -623,6 +630,11 @@ export class AdminBookingsService {
       if (newTaskerId === booking.taskerId) {
         throw new ConflictException('newTaskerId must be different from the current tasker');
       }
+      if (newTaskerId === booking.customerId) {
+        throw new ConflictException('A booking cannot be reassigned to its own customer');
+      }
+      // Same lock as a new booking, so a customer cannot take this Tasker's time meanwhile.
+      await transaction.$queryRaw`SELECT "id" FROM "Users" WHERE "id" = ${newTaskerId} FOR UPDATE`;
 
       const newTasker = await transaction.user.findFirst({
         where: {
@@ -638,14 +650,45 @@ export class AdminBookingsService {
       if (!newTasker) {
         throw new ConflictException('newTaskerId must be an active, approved tasker');
       }
+      const offersService = await transaction.userService.findUnique({
+        where: { userId_serviceId: { userId: newTaskerId, serviceId: booking.serviceId } },
+        select: { id: true },
+      });
+      if (!offersService) {
+        throw new ConflictException({
+          code: 'REASSIGN_SERVICE_NOT_OFFERED',
+          message: 'This tasker does not offer the booked service. Choose another tasker.',
+        });
+      }
+      const sameDay = await transaction.booking.findMany({
+        where: {
+          taskerId: newTaskerId,
+          bookingDate: booking.bookingDate,
+          status: { in: LIVE_BOOKING_STATUSES },
+        },
+        select: { id: true, startTime: true, endTime: true },
+      });
+      const clash = sameDay.find((other) => rangesOverlap(other, booking));
+      if (clash) {
+        throw new ConflictException({
+          code: 'REASSIGN_TASKER_BUSY',
+          message: `This tasker already has booking ${bookingDisplayId(clash.id)} from ${clash.startTime} to ${clash.endTime} that day. Choose another tasker.`,
+          conflictingBookingId: String(clash.id),
+        });
+      }
 
       const previousTaskerId = booking.taskerId;
+      const slot = await this.claimReassignedSlot(transaction, newTaskerId, booking);
 
       const row = await transaction.booking.update({
         where: { id },
         data: {
           taskerId: newTaskerId,
+          availabilityId: slot.id,
+          isCustomTime: slot.isCustom,
           status: 'pending',
+          // The new Tasker gets a full response window.
+          pendingSince: new Date(),
           confirmedAt: null,
           enRouteAt: null,
           arrivedAt: null,
@@ -724,6 +767,40 @@ export class AdminBookingsService {
       status: updated.status,
       taskerId: String(updated.taskerId),
     };
+  }
+
+  /**
+   * Reserves the booking's time in the new Tasker's own calendar: out of their open hours
+   * when they are listed as available, otherwise on a dedicated custom-time slot (they
+   * still have to accept it). The previous Tasker's slot is released by the caller.
+   */
+  private async claimReassignedSlot(
+    transaction: Prisma.TransactionClient,
+    taskerId: number,
+    booking: { bookingDate: Date; startTime: string; endTime: string },
+  ): Promise<{ id: number; isCustom: boolean }> {
+    const range = { startTime: booking.startTime, endTime: booking.endTime };
+    const start = parseTimeToMinutes(range.startTime);
+    const end = parseTimeToMinutes(range.endTime);
+    if (start !== null && end !== null && end > start) {
+      const open = await transaction.userAvailability.findMany({
+        where: { userId: taskerId, date: booking.bookingDate, isBooked: false, isCustom: false },
+      });
+      const cover = coveringAvailability(open, start, end);
+      if (cover?.[0]) {
+        const id = await claimAvailabilityRange(
+          transaction,
+          taskerId,
+          dateOnlyFromDate(booking.bookingDate),
+          { ...range, cover },
+        );
+        return { id, isCustom: false };
+      }
+    }
+    const custom = await transaction.userAvailability.create({
+      data: { userId: taskerId, date: booking.bookingDate, ...range, isBooked: true, isCustom: true },
+    });
+    return { id: custom.id, isCustom: true };
   }
 
   private baseWhere(query: AdminBookingsQueryDto): Prisma.BookingWhereInput {

@@ -8,7 +8,7 @@ describe('pending booking expiration', () => {
   it('expires stale pending bookings without ever charging or refunding', () => {
     const bookings = read('src/modules/bookings/bookings.service.ts');
     expect(bookings).toContain('async expireDuePendingBookings()');
-    expect(bookings).toContain("status: 'pending', createdAt: { lte: cutoff }");
+    expect(bookings).toContain('{ pendingSince: null, createdAt: { lte: cutoff } }');
     expect(bookings).toContain('FOR UPDATE');
     expect(bookings).toContain("if (!booking || booking.status !== 'pending') return false");
     expect(bookings).toContain("cancelledByRole: 'system'");

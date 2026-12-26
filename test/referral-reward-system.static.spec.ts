@@ -47,7 +47,8 @@ describe('production referral reward system', () => {
     expect(service).toContain('REFERRAL_CHARGEBACK_HOLD_STATUSES');
     expect(service).toContain('handleBookingChargeback');
     expect(payments).toContain('handleBookingChargeback');
-    expect(payments.match(/handleBookingRefund/g)).toHaveLength(4);
+    // wallet refund, manual cash refund, and the one handler shared by the Stripe API call and webhook
+    expect(payments.match(/handleBookingRefund/g)).toHaveLength(3);
     expect(jobs).toContain("MaintainReferrals: 'referrals.maintain'");
   });
 

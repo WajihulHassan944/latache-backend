@@ -46,6 +46,12 @@ import type {
   ParticipantDisputeActionDto,
   SubmitDisputeSatisfactionDto,
 } from './dto/participant-disputes.dto';
+import {
+  claimAvailabilityRange,
+  coveringAvailability,
+  pendingSince,
+  type AvailabilityRow,
+} from './booking-availability.util';
 import { BookingsRepository } from './bookings.repository';
 import { CustomTimeRequestsService } from './custom-time-requests.service';
 import {
@@ -577,7 +583,7 @@ export class BookingsService {
         requestedAt: row.createdAt.toISOString(),
         respondBy:
           row.status === 'pending'
-            ? new Date(row.createdAt.getTime() + pendingMinutes * 60_000).toISOString()
+            ? new Date(pendingSince(row).getTime() + pendingMinutes * 60_000).toISOString()
             : null,
       })),
     };
@@ -603,7 +609,7 @@ export class BookingsService {
       requestedAt: booking.createdAt.toISOString(),
       respondBy:
         booking.status === 'pending'
-          ? new Date(booking.createdAt.getTime() + pendingMinutes * 60_000).toISOString()
+          ? new Date(pendingSince(booking).getTime() + pendingMinutes * 60_000).toISOString()
           : null,
     };
   }
@@ -842,6 +848,8 @@ export class BookingsService {
           // Rescheduling always lands on an open listed slot.
           isCustomTime: false,
           status: 'pending',
+          // The Tasker gets a full response window for the new time.
+          pendingSince: new Date(),
           confirmedAt: null,
         },
         include: BOOKING_INCLUDE,
@@ -1006,6 +1014,8 @@ export class BookingsService {
           // Rescheduling always lands on an open listed slot.
           isCustomTime: false,
           status: 'pending',
+          // The Tasker gets a full response window for the new time.
+          pendingSince: new Date(),
           confirmedAt: null,
         },
       });
@@ -1319,7 +1329,11 @@ export class BookingsService {
     const batchSize = this.config.get<number>('bookingExpiration.batchSize', 100);
     const cutoff = new Date(Date.now() - pendingMinutes * 60_000);
     const candidates = await this.prisma.booking.findMany({
-      where: { status: 'pending', createdAt: { lte: cutoff } },
+      where: {
+        status: 'pending',
+        // A rescheduled or reassigned request waits from when it went back to pending.
+        OR: [{ pendingSince: { lte: cutoff } }, { pendingSince: null, createdAt: { lte: cutoff } }],
+      },
       select: { id: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: batchSize,
@@ -1340,6 +1354,8 @@ export class BookingsService {
       // instant the sweep picked it up - the row lock above serializes with
       // TaskerTasksService.confirm()/cancel() so this read is authoritative.
       if (!booking || booking.status !== 'pending') return false;
+      // Rescheduled or reassigned since the sweep read it: the window has restarted.
+      if (pendingSince(booking).getTime() > Date.now() - pendingMinutes * 60_000) return false;
 
       await transaction.userAvailability.updateMany({
         where: { id: booking.availabilityId },
@@ -3715,42 +3731,13 @@ export class BookingsService {
    * is re-opened as its own row, and fully swallowed rows are removed (or hidden
    * when an old booking still references them).
    */
-  private async claimAvailabilityRange(
+  private claimAvailabilityRange(
     transaction: Prisma.TransactionClient,
     taskerId: number,
     date: string,
     slot: { startTime: string; endTime: string; cover: AvailabilityRow[] },
   ): Promise<number> {
-    const start = parseTimeToMinutes(slot.startTime) ?? 0;
-    const end = parseTimeToMinutes(slot.endTime) ?? start;
-    for (const row of slot.cover) {
-      if (!(await this.repository.claimSlot(row.id, transaction))) {
-        throw new ConflictException('Requested slot has already been booked');
-      }
-    }
-    const first = slot.cover[0];
-    const last = slot.cover[slot.cover.length - 1];
-    if (!first || !last) throw new ConflictException('Requested date/time is unavailable');
-    const firstStart = parseTimeToMinutes(first.startTime) ?? start;
-    const lastEnd = parseTimeToMinutes(last.endTime) ?? end;
-    const reopen: Array<{ startTime: string; endTime: string }> = [];
-    if (firstStart < start) reopen.push({ startTime: formatMinutesAs24Hour(firstStart), endTime: slot.startTime });
-    if (lastEnd > end) reopen.push({ startTime: slot.endTime, endTime: formatMinutesAs24Hour(lastEnd) });
-    for (const range of reopen) {
-      await transaction.userAvailability.create({
-        data: { userId: taskerId, date: dateOnlyToDate(date), ...range, isBooked: false, isCustom: false },
-      });
-    }
-    await transaction.userAvailability.update({
-      where: { id: first.id },
-      data: { startTime: slot.startTime, endTime: slot.endTime },
-    });
-    for (const row of slot.cover.slice(1)) {
-      const referenced = await transaction.booking.count({ where: { availabilityId: row.id } });
-      if (referenced === 0) await transaction.userAvailability.delete({ where: { id: row.id } });
-      else await transaction.userAvailability.update({ where: { id: row.id }, data: { isCustom: true } });
-    }
-    return first.id;
+    return claimAvailabilityRange(transaction, taskerId, date, slot);
   }
 
   private async quoteView(
@@ -4051,24 +4038,4 @@ export class BookingsService {
   }
 }
 
-type AvailabilityRow = { id: number; startTime: string; endTime: string };
-
-/**
- * The chain of open window rows that together cover [start, end) without a gap,
- * or null when the Tasker is not free for the whole range.
- */
-export function coveringAvailability<T extends AvailabilityRow>(rows: T[], start: number, end: number): T[] | null {
-  const sorted = [...rows].sort((a, b) => (parseTimeToMinutes(a.startTime) ?? 0) - (parseTimeToMinutes(b.startTime) ?? 0));
-  const chain: T[] = [];
-  let cursor = start;
-  for (const row of sorted) {
-    const rowStart = parseTimeToMinutes(row.startTime);
-    const rowEnd = parseTimeToMinutes(row.endTime);
-    if (rowStart === null || rowEnd === null || rowEnd <= cursor) continue;
-    if (rowStart > cursor) break;
-    chain.push(row);
-    cursor = rowEnd;
-    if (cursor >= end) return chain;
-  }
-  return null;
-}
+export { coveringAvailability };

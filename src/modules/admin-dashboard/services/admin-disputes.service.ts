@@ -16,6 +16,7 @@ import {
   PAYMENT_STATUS,
   PAYMENT_TRANSACTION_KIND,
 } from '../../payments/payments.constants';
+import { chargedAmount, COUNTS_AGAINST_CHARGE, hasRefundableCharge } from '../../payments/dispute-refund.util';
 import { DisputeLifecycleService } from '../../disputes/dispute-lifecycle.service';
 import type { AdminDisputeActionDto, AdminDisputesQueryDto } from '../dto';
 import { fullName, money, pagination, workVerificationView } from '../admin-dashboard.utils';
@@ -1027,9 +1028,7 @@ export class AdminDisputesService {
       let refundAmount = values.refundAmount;
       if (isRefund) {
         const settled =
-          [PAYMENT_STATUS.Paid, PAYMENT_STATUS.PartiallyRefunded].includes(
-            booking.paymentStatus as never,
-          ) ||
+          hasRefundableCharge(booking) ||
           (booking.paymentSource === PAYMENT_SOURCE.Cash &&
             [PAYMENT_STATUS.CashConfirmed, PAYMENT_STATUS.PartiallyRefunded].includes(
               booking.paymentStatus as never,
@@ -1167,10 +1166,7 @@ export class AdminDisputesService {
         if (pendingRefundResolution && pendingRefundResolution.id !== dto.resolutionId) {
           throw new ConflictException('A refund resolution is already processing for this dispute');
         }
-        const settled =
-          [PAYMENT_STATUS.Paid, PAYMENT_STATUS.PartiallyRefunded].includes(
-            booking.paymentStatus as never,
-          ) || cashRefund;
+        const settled = hasRefundableCharge(booking) || cashRefund;
         if (!settled) {
           throw new ConflictException(
             'Refund outcomes require a settled online/wallet payment or confirmed cash collection',
@@ -1955,22 +1951,28 @@ export class AdminDisputesService {
     const db = transaction ?? this.prisma;
     const booking = await db.booking.findUnique({
       where: { id: bookingId },
-      select: { totalChargedAmount: true, paymentSource: true },
+      select: {
+        totalChargedAmount: true,
+        capturedAt: true,
+        capturedAmount: true,
+        paymentSource: true,
+        paymentStatus: true,
+      },
     });
-    if (!booking?.totalChargedAmount) return 0;
     // Cash was handed straight to the Tasker; the platform never held it, so there is nothing to refund through the platform.
-    if (booking.paymentSource === 'cash') return 0;
+    if (!booking || !hasRefundableCharge(booking)) return 0;
     const refunds = await db.paymentTransaction.aggregate({
       where: {
         bookingId,
         kind: PAYMENT_TRANSACTION_KIND.Refund,
         status: { in: ['processing', 'pending', 'succeeded'] },
+        ...COUNTS_AGAINST_CHARGE,
       },
       _sum: { amount: true },
     });
     return Math.max(
       0,
-      money(Number(booking.totalChargedAmount) - Number(refunds._sum.amount ?? 0)),
+      money(chargedAmount(booking) - Number(refunds._sum.amount ?? 0)),
     );
   }
 

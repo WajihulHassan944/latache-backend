@@ -1,3 +1,4 @@
+import { COUNTS_AGAINST_CHARGE } from '../payments/dispute-refund.util';
 import {
   BadRequestException,
   ConflictException,
@@ -635,7 +636,7 @@ export class TaskerFinanceService {
 
     const totalCharged = money(booking.totalChargedAmount);
     const refunds = await transaction.paymentTransaction.aggregate({
-      where: { bookingId: booking.id, kind: 'refund', status: 'succeeded' },
+      where: { bookingId: booking.id, kind: 'refund', status: 'succeeded', ...COUNTS_AGAINST_CHARGE },
       _sum: { amount: true },
     });
     const cumulativeRefunded = money(refunds._sum.amount);
