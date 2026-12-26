@@ -91,13 +91,13 @@ async function bootstrap(): Promise<void> {
     const publicCatalogue =
       request.method === 'GET' &&
       !request.header('authorization') &&
-      (request.path.startsWith('/api/services') ||
-        request.path.startsWith('/api/platform/content'));
+      request.path.startsWith('/api/platform/content');
     if (publicCatalogue) {
       response.vary('Accept-Language');
       response.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     } else if (
       request.path.startsWith('/api/auth') ||
+      request.path.startsWith('/api/guest') ||
       request.path.startsWith('/api/notifications') ||
       request.path.startsWith('/api/payments') ||
       request.path.includes('/wallet') ||
@@ -109,7 +109,10 @@ async function bootstrap(): Promise<void> {
   });
 
   const express = app.getHttpAdapter().getInstance() as Express;
-  express.set('trust proxy', config.get<boolean>('app.trustProxy', false));
+  express.set(
+    'trust proxy',
+    config.get<boolean>('app.trustProxy', false) ? config.get<number>('app.trustProxyHops', 1) : false,
+  );
   express.set('etag', 'weak');
 
   express.get('/', (_request: Request, response: Response) => {

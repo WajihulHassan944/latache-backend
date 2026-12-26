@@ -4,6 +4,7 @@ import { TaskerSort } from '../../common/enums/tasker-sort.enum';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { dateOnlyFromDate, dateOnlyToDate, zonedNow } from '../../common/utils/date.util';
 import { formatLocation } from '../../common/utils/location.util';
+import { isWithinMorocco, MOROCCO_POLYGON_LITERAL } from '../../common/utils/morocco.util';
 import { normalizePagination } from '../../common/utils/pagination.util';
 import { formatMinutesAs24Hour, parseTimeToMinutes, to12Hour, to24Hour } from '../../common/utils/time.util';
 import { PrismaService } from '../../database/prisma.service';
@@ -130,6 +131,9 @@ export class TaskersRepository {
         SELECT 1 FROM "TaskerProfiles" tp
         WHERE tp."userId" = u."id" AND tp."status" = 'active'
       )`,
+      // Latache only operates in Morocco: a Tasker based elsewhere is never listed.
+      Prisma.sql`(u."serviceAreaLat" IS NULL OR u."serviceAreaLng" IS NULL OR
+        ${MOROCCO_POLYGON_LITERAL}::polygon @> point(u."serviceAreaLng"::float8, u."serviceAreaLat"::float8))`,
     ];
     // Approved Taskers only appear to customers once their security deposit is
     // settled (paid or waived) while the platform requires one.
@@ -425,6 +429,13 @@ export class TaskersRepository {
       },
     });
     if (!user) return null;
+    if (
+      user.serviceAreaLat !== null &&
+      user.serviceAreaLng !== null &&
+      !isWithinMorocco(Number(user.serviceAreaLat), Number(user.serviceAreaLng))
+    ) {
+      return null;
+    }
 
     const pricedServices = user.userServices.filter((entry) => entry.service.slug !== null);
     if (!pricedServices.length) return null;
@@ -448,6 +459,7 @@ export class TaskersRepository {
       completedTasks: user.completedTasks,
       yearsOfExperience: user.yearsOfExperience,
       vehicles: user.vehicles,
+      idVerified: user.isDocVerified,
       serviceSlug: primary.service.slug ?? '',
       serviceImageUrl: primary.service.imageUrl ?? '',
       nextAvailable: nextAvailable.get(user.id) ?? null,

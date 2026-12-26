@@ -20,6 +20,7 @@ import {
 } from 'class-validator';
 import { IdentityType } from '../../../common/enums/identity-type.enum';
 import { IsClockTime } from '../../../common/validators/is-clock-time.validator';
+import { IsWithinMorocco } from '../../../common/validators/is-within-morocco.validator';
 import { IsDateOnly } from '../../../common/validators/is-date-only.validator';
 import { FileMetadataDto } from './file-metadata.dto';
 
@@ -151,6 +152,7 @@ export class ServiceAreaDto {
   @IsNumber()
   @Min(-90)
   @Max(90)
+  @IsWithinMorocco('lng')
   lat!: number;
 
   @ApiProperty({ example: -7.5898, minimum: -180, maximum: 180 })

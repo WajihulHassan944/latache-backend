@@ -1,4 +1,15 @@
-import { Body, Controller, HttpCode, HttpStatus, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Patch,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -11,7 +22,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UpdateLocationDto } from '../../common/dto/update-location.dto';
@@ -22,6 +33,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ConvertGuestSessionDto } from './dto/convert-guest-session.dto';
 import { CreateGuestTokenDto } from './dto/create-guest-token.dto';
 import { GuestOnlyGuard } from './guards/guest-only.guard';
+import { clearGuestCookie, readGuestCookie, setGuestCookie } from './guest-cookie.util';
 import type { GuestAwareRequest } from './guest-request';
 import { GuestService, type GuestLocationResult, type GuestTokenResult } from './guest.service';
 
@@ -51,12 +63,16 @@ export class GuestController {
   async createToken(
     @Body() dto: CreateGuestTokenDto,
     @Req() request: Request,
-  ): Promise<GuestTokenResult> {
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<GuestTokenResult | Omit<GuestTokenResult, 'token'>> {
     const userAgent = request.headers['user-agent'];
-    return this.guests.createSession(dto, {
+    const session = await this.guests.createSession(dto, {
       ipAddress: request.ip,
       userAgent: Array.isArray(userAgent) ? userAgent.join(', ') : userAgent,
     });
+    if (!dto.useCookie) return session;
+    setGuestCookie(response, session.token, session.expiresAt);
+    return { guestId: session.guestId, expiresAt: session.expiresAt };
   }
 
   @Post('convert')
@@ -78,11 +94,18 @@ export class GuestController {
   @ApiForbiddenResponse({ description: 'The guest session is expired or otherwise no longer active.' })
   @ApiConflictResponse({ description: 'The guest session is already linked to a different account.' })
   @ApiUnauthorizedResponse({ description: 'Bearer token or active session is missing or invalid.' })
-  convert(
+  async convert(
     @CurrentUser() user: User,
     @Body() dto: ConvertGuestSessionDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
   ): Promise<{ guestId: string; linked: boolean }> {
-    return this.guests.convert(dto.guestToken, user.id);
+    const cookieToken = readGuestCookie(request);
+    // Signing in ends anonymous browsing either way, so the cookie always goes.
+    if (cookieToken) clearGuestCookie(response);
+    const token = dto.guestToken ?? cookieToken;
+    if (!token) throw new NotFoundException('Guest session not found');
+    return this.guests.convert(token, user.id);
   }
 
   @Patch('location')

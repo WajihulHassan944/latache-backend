@@ -2,6 +2,11 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import {
+  ACCOUNT_THROTTLER,
+  accountTracker,
+  isAccountThrottled,
+} from './common/decorators/account-throttle.decorator';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import configuration from './config/configuration';
 import { validateEnvironment } from './config/env.validation';
@@ -69,6 +74,13 @@ import { AddressesModule } from './modules/addresses/addresses.module';
           name: 'default',
           ttl: 60_000,
           limit: 120,
+        },
+        {
+          name: ACCOUNT_THROTTLER,
+          ttl: 3_600_000,
+          limit: 25,
+          getTracker: accountTracker,
+          skipIf: (context) => !isAccountThrottled(context),
         },
       ],
       errorMessage: 'Too many attempts. Please try again in a minute.',

@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
@@ -17,4 +17,13 @@ export class CreateGuestTokenDto {
   @IsString()
   @MaxLength(255)
   deviceId?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Website only. Stores the token in an HttpOnly cookie and leaves it out of the response body, so page scripts never see it.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useCookie?: boolean;
 }

@@ -14,6 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { IsClockTime } from '../../../common/validators/is-clock-time.validator';
+import { IsWithinMorocco } from '../../../common/validators/is-within-morocco.validator';
 import { IsDateOnly } from '../../../common/validators/is-date-only.validator';
 import { FileMetadataDto } from '../../taskers/dto/file-metadata.dto';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -27,6 +28,7 @@ export class BookingLocationDto {
   @IsNumber()
   @Min(-90)
   @Max(90)
+  @IsWithinMorocco('lng')
   lat!: number;
 
   @Type(() => Number)

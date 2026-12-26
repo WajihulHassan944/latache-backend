@@ -1,5 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
-import { extractBearerToken } from '../../../common/utils/token.util';
+import { extractGuestAwareToken } from '../guest-cookie.util';
 import type { GuestAwareRequest } from '../guest-request';
 import { GuestService } from '../guest.service';
 
@@ -16,7 +16,7 @@ export class GuestOnlyGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GuestAwareRequest>();
-    const token = extractBearerToken(request.headers.authorization);
+    const token = extractGuestAwareToken(request);
     if (!token || !GuestService.looksLikeGuestToken(token)) {
       throw new UnauthorizedException({
         code: 'GUEST_TOKEN_REQUIRED',

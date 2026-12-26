@@ -23,6 +23,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { IsWithinMorocco } from '../../../common/validators/is-within-morocco.validator';
 import { IsDateOnly } from '../../../common/validators/is-date-only.validator';
 import { PAYOUT_METHOD_TYPE } from '../tasker-dashboard.constants';
 
@@ -275,6 +276,7 @@ export class UpdateTaskerBusinessProfileDto {
   @IsNumber()
   @Min(-90)
   @Max(90)
+  @IsWithinMorocco('serviceAreaLng')
   serviceAreaLat?: number;
 
   @ApiPropertyOptional({ example: -83.0458 })

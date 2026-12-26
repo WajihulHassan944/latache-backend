@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsNumber, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsWithinMorocco } from '../../common/validators/is-within-morocco.validator';
 
 const trim = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
@@ -36,6 +37,7 @@ export class CreateAddressDto {
   @IsNumber()
   @Min(-90)
   @Max(90)
+  @IsWithinMorocco('longitude')
   latitude!: number;
 
   @ApiProperty({ example: -7.5898, minimum: -180, maximum: 180 })
@@ -75,6 +77,7 @@ export class UpdateAddressDto {
   @IsNumber()
   @Min(-90)
   @Max(90)
+  @IsWithinMorocco('longitude')
   latitude?: number;
 
   @ApiPropertyOptional({ example: -7.5898, minimum: -180, maximum: 180 })

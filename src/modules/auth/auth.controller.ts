@@ -29,6 +29,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { AccountThrottle } from '../../common/decorators/account-throttle.decorator';
 import type { Request } from 'express';
 import { RequestLocale } from '../localization/request-locale.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -82,6 +83,7 @@ export class AuthController {
 
   @Post('customers/register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @AccountThrottle(10)
   @ApiOperation({
     summary: 'Register a customer',
     description:
@@ -148,6 +150,7 @@ export class AuthController {
 
   @Post('taskers/register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @AccountThrottle(10)
   @ApiOperation({
     summary: 'Register a tasker (step 1 of 2)',
     description:
@@ -504,6 +507,7 @@ export class AuthController {
   @Post('verify-email')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
+  @AccountThrottle(25)
   @ApiOperation({
     summary: 'Verify an account email with a six-digit OTP',
     description:
@@ -538,6 +542,7 @@ export class AuthController {
 
   @Post('resend-verification-email')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @AccountThrottle(8)
   @ApiOperation({
     summary: 'Resend the email verification OTP',
     description:
@@ -579,6 +584,7 @@ export class AuthController {
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @AccountThrottle(8)
   @ApiOperation({
     summary: 'Request a password-reset OTP',
     description:
@@ -620,6 +626,7 @@ export class AuthController {
   @Post('verify-reset-otp')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @AccountThrottle(25)
   @ApiOperation({
     summary: 'Verify a password-reset OTP',
     description:
@@ -642,6 +649,7 @@ export class AuthController {
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @AccountThrottle(25)
   @ApiOperation({
     summary: 'Reset an account password with OTP',
     description:

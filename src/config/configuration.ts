@@ -53,6 +53,9 @@ export default () => {
       ),
       swaggerEnabled: asBoolean(process.env.SWAGGER_ENABLED, nodeEnvironment !== 'production'),
       trustProxy: asBoolean(process.env.TRUST_PROXY, false),
+      // Number of proxies we run in front of the API (nginx = 1). Never "trust all":
+      // that lets a caller invent its own X-Forwarded-For and dodge every rate limit.
+      trustProxyHops: asPositiveInteger(process.env.TRUST_PROXY_HOPS, 1),
       serviceMode: process.env.SERVICE_MODE ?? 'all',
       compressionEnabled: asBoolean(process.env.HTTP_COMPRESSION_ENABLED, true),
       compressionThresholdBytes: asPositiveInteger(
