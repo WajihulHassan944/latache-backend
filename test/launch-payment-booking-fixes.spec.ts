@@ -95,6 +95,7 @@ describe('admin reassignment checks the new Tasker', () => {
     Object.assign(service, {
       prisma: { $transaction: (fn: (t: unknown) => unknown) => fn(transaction) },
       audit: { record: jest.fn() }, notifications: { create: jest.fn() }, realtime: { enqueueBooking: jest.fn() },
+      conversations: { findOrCreateConversation: jest.fn().mockResolvedValue({ id: 'chat-3-10' }) },
     });
     return { transaction, result: service.action({ id: 1 } as never, 5, { action: 'reassign', newTaskerId: 10 } as never) };
   };
@@ -113,6 +114,11 @@ describe('admin reassignment checks the new Tasker', () => {
     const { transaction, result } = reassign({ open: [{ id: 40, startTime: '09:00', endTime: '11:00' }] });
     await result;
     expect(transaction.booking.update.mock.calls[0][0].data).toMatchObject({ taskerId: 10, availabilityId: 40, isCustomTime: false, status: 'pending', pendingSince: expect.any(Date) });
+  });
+  it('moves the booking to the chat between the customer and the new Tasker', async () => {
+    const { transaction, result } = reassign({});
+    await result;
+    expect(transaction.booking.update.mock.calls[0][0].data).toMatchObject({ taskerId: 10, conversationId: 'chat-3-10' });
   });
   it('uses a custom-time slot outside the listed hours', async () => {
     const { transaction, result } = reassign({});

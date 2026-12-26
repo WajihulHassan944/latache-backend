@@ -1,4 +1,4 @@
-import { chargedAmount, hasRefundableCharge, planRefundParts, refundParts } from './dispute-refund.util';
+import { chargedAmount, hasRefundableCharge, noShowCharges, noShowPlatformShare, planRefundParts, refundParts } from './dispute-refund.util';
 
 const prepaid = {
   totalChargedAmount: null,
@@ -57,5 +57,25 @@ describe('planRefundParts', () => {
   it('reads no parts from refunds made before splitting existed', () => {
     expect(refundParts(null)).toEqual([]);
     expect(refundParts({ complaintId: 'x' })).toEqual([]);
+  });
+});
+
+describe('sharing a no-show prepayment', () => {
+  const terms = { serviceAmount: 320, platformFeeAmount: 80, serviceSurchargeAmount: 0, taxAmount: 0, taxInclusive: false, tipAmount: 0, donationAmount: 0, total: 400 };
+
+  it('uses the price terms the customer paid', () => {
+    expect(noShowCharges(terms, 400)).toMatchObject({ serviceAmount: 320, platformFeeAmount: 80 });
+  });
+  it('always adds up to the amount paid when the terms changed or include tax', () => {
+    const changed = noShowCharges({ ...terms, serviceSurchargeAmount: 10, taxAmount: 33.33, total: 443.33 }, 399.99);
+    const { serviceAmount, platformFeeAmount, serviceSurchargeAmount, taxAmount } = changed;
+    expect(serviceAmount + platformFeeAmount + serviceSurchargeAmount + taxAmount).toBeCloseTo(399.99, 2);
+  });
+  it('leaves Latache its normal fee on what was not refunded', () => {
+    const base = { charged: 400, taxAmount: 0, donationAmount: 0 };
+    expect(noShowPlatformShare({ ...base, refunded: 0, taskerKeeps: 320 })).toBe(80);
+    expect(noShowPlatformShare({ ...base, refunded: 200, taskerKeeps: 160 })).toBe(40);
+    expect(noShowPlatformShare({ ...base, refunded: 400, taskerKeeps: 0 })).toBe(0);
+    expect(noShowPlatformShare({ ...base, taxAmount: 40, refunded: 200, taskerKeeps: 160 })).toBe(20);
   });
 });

@@ -88,7 +88,7 @@ export class InvoicesService {
         to: invoice.billedTo.email,
         name: this.fullName(invoice.billedTo),
         number: invoice.number,
-        kind: invoice.type === INVOICE_TYPE.TaskerDeposit ? 'tasker_deposit' : details.kind === 'late_cancellation' ? 'late_cancellation' : 'booking',
+        kind: invoice.type === INVOICE_TYPE.TaskerDeposit ? 'tasker_deposit' : details.kind === 'late_cancellation' || details.kind === 'no_show' ? details.kind : 'booking',
         bookingId: invoice.bookingId !== null ? String(invoice.bookingId) : null,
         total: formatMoney(num(invoice.total), invoice.currency),
         locale: invoice.billedTo.preferredLanguage ?? undefined,
@@ -121,6 +121,12 @@ export class InvoicesService {
     });
     if (!booking) return null;
     const cancellationFee = num(booking.cancellationFeeAmount);
+    // A no-show is billed for the whole prepayment; refunds follow as a credit note.
+    if (booking.status === 'cancelled' && booking.totalChargedAmount !== null) {
+      return INVOICEABLE_PAYMENT_STATUSES.includes(booking.paymentStatus as never)
+        ? this.issueCancellationFeeInvoice(booking, num(booking.totalChargedAmount), true)
+        : null;
+    }
     if (booking.status === 'cancelled' && cancellationFee > 0) {
       return this.issueCancellationFeeInvoice(booking, cancellationFee);
     }
@@ -330,6 +336,7 @@ export class InvoicesService {
       };
     }>,
     fee: number,
+    noShow = false,
   ) {
     const serviceLabel = [booking.service.name, booking.serviceOption?.name].filter(Boolean).join(' - ') || 'Service';
     return this.create(
@@ -344,7 +351,11 @@ export class InvoicesService {
         discountAmount: 0,
         total: fee,
         paymentMethod: booking.paymentSource,
-        lines: [this.line('late_cancellation_fee', `Late cancellation fee - ${serviceLabel}`, fee)],
+        lines: [
+          noShow
+            ? this.line('no_show_charge', `Customer not present at the appointment - ${serviceLabel}`, fee)
+            : this.line('late_cancellation_fee', `Late cancellation fee - ${serviceLabel}`, fee),
+        ],
         details: {
           service: serviceLabel,
           tasker: this.fullName(booking.tasker),
@@ -352,7 +363,7 @@ export class InvoicesService {
           startTime: booking.startTime,
           endTime: booking.endTime,
           cancelledAt: booking.cancelledAt?.toISOString() ?? null,
-          kind: 'late_cancellation',
+          kind: noShow ? 'no_show' : 'late_cancellation',
         },
         buyer: {
           id: booking.customer.id,
@@ -476,6 +487,7 @@ export class InvoicesService {
         OR: [
           { status: 'completed', paymentStatus: { in: INVOICEABLE_PAYMENT_STATUSES } },
           { status: 'cancelled', cancellationFeeAmount: { gt: 0 } },
+          { status: 'cancelled', totalChargedAmount: { not: null }, paymentStatus: { in: INVOICEABLE_PAYMENT_STATUSES } },
         ],
         invoices: { none: { type: INVOICE_TYPE.Booking } },
       },
@@ -735,6 +747,8 @@ export class InvoicesService {
     const notes =
       view.type === 'payment_receipt'
         ? 'This is a receipt for the amount prepaid when the booking was confirmed. The final invoice is issued after the job for the time actually worked; any unused prepaid time is refunded to your original payment method.'
+        : details.kind === 'no_show'
+        ? 'The Tasker arrived for this booking and could not reach you, so the prepayment was charged. Any amount refunded after review is shown on a separate credit note.'
         : details.kind === 'late_cancellation'
         ? 'This booking was cancelled inside the late-cancellation window. The fee above was kept under the cancellation policy and the rest of your payment was refunded.'
         : view.type === 'tasker_deposit'

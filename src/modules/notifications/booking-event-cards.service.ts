@@ -194,6 +194,8 @@ export class BookingEventCardsService {
       const duplicate = await client.taskMessage.findFirst({
         where: {
           bookingId,
+          // Only the booking's current chat counts: a reassigned booking starts a new one.
+          conversation: { bookings: { some: { id: bookingId } } },
           kind: 'system',
           event: { path: ['event'], equals: event },
           ...(ONCE_PER_BOOKING.has(event) ? {} : { createdAt: { gte: since } }),

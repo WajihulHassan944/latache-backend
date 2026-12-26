@@ -93,3 +93,56 @@ export const planRefundParts = (
   }
   return remaining > 0 || !parts.some((item) => item.provider === 'stripe') ? null : parts;
 };
+
+/** Category of the dispute a Tasker files when nobody is there; filing it cancels the booking. */
+export const NO_SHOW_CATEGORY = 'customer_no_show';
+
+export interface NoShowCharges {
+  serviceAmount: number;
+  platformFeeAmount: number;
+  serviceSurchargeAmount: number;
+  taxAmount: number;
+  taxInclusive: boolean;
+  tipAmount: number;
+  donationAmount: number;
+}
+
+/**
+ * The prepayment of a no-show booking split as for a completed job, so the Tasker gets
+ * their normal share. Scaled when the price terms changed since the customer paid.
+ */
+export const noShowCharges = (terms: NoShowCharges & { total: number }, captured: number): NoShowCharges => {
+  const ratio = terms.total > 0 ? captured / terms.total : 0;
+  const scale = (value: number) => roundMoney(value * ratio);
+  const charges = {
+    serviceAmount: 0,
+    platformFeeAmount: scale(terms.platformFeeAmount),
+    serviceSurchargeAmount: scale(terms.serviceSurchargeAmount),
+    taxAmount: scale(terms.taxAmount),
+    taxInclusive: terms.taxInclusive,
+    tipAmount: scale(terms.tipAmount),
+    donationAmount: scale(terms.donationAmount),
+  };
+  // The service amount absorbs the rounding, so the parts always add up to what was paid.
+  charges.serviceAmount = Math.max(
+    0,
+    roundMoney(
+      captured - charges.platformFeeAmount - charges.serviceSurchargeAmount - charges.tipAmount -
+        charges.donationAmount - (charges.taxInclusive ? 0 : charges.taxAmount),
+    ),
+  );
+  return charges;
+};
+
+/** What Latache itself keeps of a no-show payment once refunds, the Tasker, tax and donations are taken out. */
+export const noShowPlatformShare = (input: {
+  charged: number;
+  refunded: number;
+  taskerKeeps: number;
+  taxAmount: number;
+  donationAmount: number;
+}): number => {
+  const kept = Math.max(0, input.charged - input.refunded);
+  const ratio = input.charged > 0 ? kept / input.charged : 0;
+  return Math.max(0, roundMoney(kept - input.taskerKeeps - (input.taxAmount + input.donationAmount) * ratio));
+};

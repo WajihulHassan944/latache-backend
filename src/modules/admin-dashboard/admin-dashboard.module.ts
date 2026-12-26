@@ -23,6 +23,7 @@ import { AdminDisputesService } from './services/admin-disputes.service';
 import { AdminReviewsService } from './services/admin-reviews.service';
 import { AdminAnalyticsCacheInterceptor } from './admin-analytics-cache.interceptor';
 import { AccountDeletionModule } from '../account-deletion/account-deletion.module';
+import { ConversationsModule } from '../conversations/conversations.module';
 import { DisputesModule } from '../disputes/disputes.module';
 import { ReferralsModule } from '../referrals/referrals.module';
 import { PlatformSettingsModule } from '../platform-settings/platform-settings.module';
@@ -39,6 +40,7 @@ import { PlatformSettingsModule } from '../platform-settings/platform-settings.m
     RealtimeModule,
     AccountDeletionModule,
     DisputesModule,
+    ConversationsModule,
     ReferralsModule,
     PlatformSettingsModule,
   ],

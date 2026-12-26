@@ -713,6 +713,7 @@ export class ConversationsService {
       JOIN "Bookings" b ON b."id" = c."bookingId"
       WHERE b."conversationId" IN (${Prisma.join(conversationIds)})
         AND c."status" IN (${Prisma.join([...FINISHED_CALL_STATUSES])})
+        AND b."taskerId" IN (c."initiatorId", c."recipientId")
       ORDER BY b."conversationId", COALESCE(c."endedAt", c."createdAt") DESC, c."id" DESC
     `;
     for (const row of rows) {

@@ -123,10 +123,12 @@ export class RealtimeCallsService {
     query: ListConversationCallsQuery,
     role: UserRole,
   ): Promise<ConversationCallListView> {
-    await this.assertBookingParticipant(userId, bookingId, role);
+    const taskerId = await this.assertBookingParticipant(userId, bookingId, role);
     const { page, limit, offset } = normalizePagination(query.page, query.limit, 30);
     const where: Prisma.ConversationCallWhereInput = {
       bookingId,
+      // A reassigned booking: calls with the previous Tasker are not part of this chat.
+      OR: [{ initiatorId: taskerId }, { recipientId: taskerId }],
       ...(query.type ? { type: query.type } : {}),
       ...(query.status ? { status: query.status } : {}),
     };
@@ -151,9 +153,9 @@ export class RealtimeCallsService {
   }
 
   async get(userId: number, bookingId: number, callId: string, role: UserRole): Promise<ConversationCallView> {
-    await this.assertBookingParticipant(userId, bookingId, role);
+    const taskerId = await this.assertBookingParticipant(userId, bookingId, role);
     const call = await this.prisma.conversationCall.findFirst({
-      where: { id: callId, bookingId },
+      where: { id: callId, bookingId, OR: [{ initiatorId: taskerId }, { recipientId: taskerId }] },
       include: CALL_INCLUDE,
     });
     if (!call) throw new NotFoundException('Call not found');
@@ -696,11 +698,13 @@ export class RealtimeCallsService {
     return booking;
   }
 
-  private async assertBookingParticipant(userId: number, bookingId: number, role: UserRole): Promise<void> {
-    const count = await this.prisma.booking.count({
+  private async assertBookingParticipant(userId: number, bookingId: number, role: UserRole): Promise<number> {
+    const booking = await this.prisma.booking.findFirst({
       where: { id: bookingId, ...this.participantBookingWhere(userId, role) },
+      select: { taskerId: true },
     });
-    if (!count) throw new NotFoundException('Conversation not found');
+    if (!booking) throw new NotFoundException('Conversation not found');
+    return booking.taskerId;
   }
 
   private async requireCall(callId: string): Promise<CallRecord> {

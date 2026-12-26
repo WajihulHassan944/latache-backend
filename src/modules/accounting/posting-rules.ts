@@ -208,6 +208,9 @@ export function recognitionDraft(
       take(ACC.Surcharges, n(row.serviceSurchargeAmount));
       take(ACC.ServiceFees, remaining);
     } else {
+      // Only a no-show charge carries VAT and a donation; a late-cancellation fee has neither.
+      take(ACC.VatPayable, n(row.taxAmount));
+      take(ACC.Donations, n(row.donationAmount));
       take(ACC.CancellationFees, remaining);
     }
   }

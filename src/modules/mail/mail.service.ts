@@ -193,7 +193,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     to: string;
     name: string;
     number: string;
-    kind: 'booking' | 'tasker_deposit' | 'late_cancellation';
+    kind: 'booking' | 'tasker_deposit' | 'late_cancellation' | 'no_show';
     bookingId: string | null;
     total: string;
     locale?: string;

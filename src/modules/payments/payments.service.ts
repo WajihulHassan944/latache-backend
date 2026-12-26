@@ -64,6 +64,9 @@ import {
   COUNTS_AGAINST_CHARGE,
   DISPUTE_REFUND_PREFIX,
   hasRefundableCharge,
+  NO_SHOW_CATEGORY,
+  noShowCharges,
+  noShowPlatformShare,
   planRefundParts,
   refundParts,
   type RefundPart,
@@ -2239,8 +2242,9 @@ export class PaymentsService {
         ]);
         if (activeDisputes === 0 && providerDisputes === 0) {
           await this.taskerFinance.unblockAfterDispute(bookingId, transaction);
+          await this.settleNoShow(transaction, bookingId);
         }
-        return { bookingId, shouldFinalize: false, status: booking.paymentStatus };
+        return { bookingId, shouldFinalize: false, status: booking.paymentStatus, noShow: 'none' as const };
       }
       const [activeDisputes, providerDisputes] = await Promise.all([
         transaction.taskComplaint.count({
@@ -2265,23 +2269,144 @@ export class PaymentsService {
         }),
       ]);
       if (activeDisputes > 0 || providerDisputes > 0) {
-        return { bookingId, shouldFinalize: false, status: PAYMENT_STATUS.OnHoldDispute };
+        return { bookingId, shouldFinalize: false, status: PAYMENT_STATUS.OnHoldDispute, noShow: 'none' as const };
       }
       await transaction.booking.update({
         where: { id: bookingId },
         data: { paymentStatus: PAYMENT_STATUS.Ready, paymentFailureReason: null },
       });
       await this.taskerFinance.unblockAfterDispute(bookingId, transaction);
+      const noShow = await this.settleNoShow(transaction, bookingId);
       return {
         bookingId,
         shouldFinalize: booking.status === 'completed',
         status: PAYMENT_STATUS.Ready,
+        noShow,
       };
     });
 
+    if (release.noShow !== 'none') {
+      // The sweep retries the card refund if Stripe is unavailable.
+      if (release.noShow === 'card_refund_pending') await this.processAcceptanceRefund(bookingId);
+      const settled = await this.prisma.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        select: { paymentStatus: true },
+      });
+      return { bookingId, status: settled.paymentStatus };
+    }
     return release.shouldFinalize
       ? this.finalizeCompletedBooking(bookingId)
       : { bookingId, status: release.status };
+  }
+
+  /**
+   * Decides the prepayment of a booking that a customer no-show dispute cancelled, once that
+   * dispute is closed:
+   * - upheld: whatever was not refunded is shared like a completed job. The Tasker gets their
+   *   normal earning on it and Latache keeps its normal fee.
+   * - dismissed or withdrawn: there was no no-show, so it is a Tasker cancellation and the
+   *   customer gets everything back.
+   * Safe to call again: a later refund only updates the share Latache keeps.
+   */
+  private async settleNoShow(
+    transaction: Prisma.TransactionClient,
+    bookingId: number,
+  ): Promise<'none' | 'paid' | 'wallet_refunded' | 'card_refund_pending'> {
+    const booking = await transaction.booking.findUniqueOrThrow({ where: { id: bookingId } });
+    if (booking.status !== 'cancelled' || !booking.capturedAt || booking.capturedAmount === null) return 'none';
+    if (booking.totalChargedAmount !== null) {
+      await this.refreshNoShowPlatformShare(transaction, bookingId);
+      return 'none';
+    }
+    if (
+      booking.paymentStatus === PAYMENT_STATUS.Refunded ||
+      booking.paymentStatus === PAYMENT_STATUS.RefundPending
+    ) {
+      return 'none';
+    }
+    const [noShow, activeDisputes, cardDisputes] = await Promise.all([
+      transaction.taskComplaint.findFirst({
+        where: { bookingId, category: NO_SHOW_CATEGORY },
+        select: { status: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      transaction.taskComplaint.count({
+        where: { bookingId, status: { in: ['open', 'under_investigation', 'escalated'] } },
+      }),
+      transaction.stripeChargeback.count({
+        where: {
+          bookingId,
+          status: { in: ['warning_needs_response', 'warning_under_review', 'needs_response', 'under_review', 'lost'] },
+        },
+      }),
+    ]);
+    if (!noShow || activeDisputes > 0 || cardDisputes > 0) return 'none';
+
+    if (noShow.status === 'dismissed' || noShow.status === 'withdrawn') {
+      return this.refundAcceptanceCaptureOnCancel(
+        bookingId,
+        `Customer no-show dispute ${noShow.status}`,
+        transaction,
+      );
+    }
+
+    const captured = roundMoney(Number(booking.capturedAmount));
+    const stored = booking.paymentEstimate as unknown as PaymentEstimate | null;
+    const terms =
+      stored && typeof stored.serviceAmount === 'number' && stored.total > 0
+        ? stored
+        : await this.bookingEstimate(booking);
+    const charges = noShowCharges(terms, captured);
+    await transaction.booking.update({
+      where: { id: bookingId },
+      data: {
+        serviceAmount: moneyString(charges.serviceAmount),
+        platformFeeAmount: moneyString(charges.platformFeeAmount),
+        serviceSurchargeAmount: moneyString(charges.serviceSurchargeAmount),
+        taxAmount: moneyString(charges.taxAmount),
+        taxInclusive: charges.taxInclusive,
+        tipAmount: moneyString(charges.tipAmount),
+        donationAmount: moneyString(charges.donationAmount),
+        totalChargedAmount: moneyString(captured),
+        paymentStatus: PAYMENT_STATUS.Paid,
+        paidAt: new Date(),
+        paymentFailureReason: null,
+      },
+    });
+    // Also takes the Tasker's part of any dispute refund back out of the earning.
+    await this.creditTaskerWallet(
+      transaction, booking.taskerId, bookingId, captured,
+      booking.paymentCurrency, `acceptance-capture:${bookingId}`,
+    );
+    await this.refreshNoShowPlatformShare(transaction, bookingId);
+    await this.enqueuePaymentUpdate(bookingId, booking.status, 'no_show_settled', transaction, {
+      paymentStatus: PAYMENT_STATUS.Paid,
+    });
+    return 'paid';
+  }
+
+  /** Keeps cancellationFeeAmount (what finance reports count as revenue) at Latache's own share of a no-show. */
+  private async refreshNoShowPlatformShare(transaction: Prisma.TransactionClient, bookingId: number): Promise<void> {
+    const [booking, earning, refunds] = await Promise.all([
+      transaction.booking.findUniqueOrThrow({ where: { id: bookingId } }),
+      transaction.taskerEarning.findUnique({ where: { bookingId } }),
+      transaction.paymentTransaction.aggregate({
+        where: { bookingId, kind: PAYMENT_TRANSACTION_KIND.Refund, status: 'succeeded', ...COUNTS_AGAINST_CHARGE },
+        _sum: { amount: true },
+      }),
+    ]);
+    if (!earning) return;
+    const share = noShowPlatformShare({
+      charged: Number(booking.totalChargedAmount ?? 0),
+      refunded: Number(refunds._sum.amount ?? 0),
+      taskerKeeps: Number(earning.taskerNetAmount) - Number(earning.reversedAmount),
+      taxAmount: Number(booking.taxAmount),
+      donationAmount: Number(booking.donationAmount),
+    });
+    await transaction.booking.update({
+      where: { id: bookingId },
+      data: { cancellationFeeAmount: moneyString(share) },
+    });
   }
 
   private async settleWalletDisputeRefund(paymentTransactionId: string, resolutionId: string) {
@@ -2316,6 +2441,7 @@ export class PaymentsService {
         updatedPayment.providerReference,
         'succeeded',
       );
+      await this.settleNoShow(transaction, booking.id);
       return updatedPayment;
     });
   }
@@ -2463,6 +2589,7 @@ export class PaymentsService {
       await this.updateBookingRefundStatus(transaction, booking.id);
       await this.referrals.handleBookingRefund(transaction, booking.id);
       await this.finalizeRefundResolution(transaction, resolution.id, updatedPayment, reference, 'succeeded');
+      await this.settleNoShow(transaction, booking.id);
       if (shortfall > 0) {
         await this.notifications.create(
           resolution.actorId,
@@ -3029,6 +3156,8 @@ export class PaymentsService {
       });
     } else if (status === 'won' || status === 'warning_closed') {
       await this.taskerFinance.unblockAfterDispute(booking.id, transaction);
+      // A no-show decided while the card dispute was open could not be settled until now.
+      await this.settleNoShow(transaction, booking.id);
     }
 
     const eventNotificationType = eventType === 'charge.dispute.created'

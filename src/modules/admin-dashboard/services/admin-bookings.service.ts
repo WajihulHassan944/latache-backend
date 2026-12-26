@@ -14,6 +14,7 @@ import {
   coveringAvailability,
   LIVE_BOOKING_STATUSES,
 } from '../../bookings/booking-availability.util';
+import { ConversationsService } from '../../conversations/conversations.service';
 import { dateOnlyFromDate } from '../../../common/utils/date.util';
 import { parseTimeToMinutes, rangesOverlap } from '../../../common/utils/time.util';
 import { PAYMENT_STATUS } from '../../payments/payments.constants';
@@ -69,6 +70,7 @@ export class AdminBookingsService {
     private readonly referrals: ReferralsService,
     private readonly payments: PaymentsService,
     private readonly responseLocalization: ResponseLocalizationService,
+    private readonly conversations: ConversationsService,
   ) {}
 
   async list(query: AdminBookingsQueryDto) {
@@ -679,11 +681,18 @@ export class AdminBookingsService {
 
       const previousTaskerId = booking.taskerId;
       const slot = await this.claimReassignedSlot(transaction, newTaskerId, booking);
+      // The new Tasker gets their own chat; the previous Tasker's messages stay private to that Tasker.
+      const conversation = await this.conversations.findOrCreateConversation(
+        booking.customerId,
+        newTaskerId,
+        transaction,
+      );
 
       const row = await transaction.booking.update({
         where: { id },
         data: {
           taskerId: newTaskerId,
+          conversationId: conversation.id,
           availabilityId: slot.id,
           isCustomTime: slot.isCustom,
           status: 'pending',

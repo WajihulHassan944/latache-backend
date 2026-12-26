@@ -326,7 +326,7 @@ export class AccountingPostingService {
       FROM held h JOIN "Bookings" b ON b."id" = h.id
       WHERE (
           (b."status" = 'completed' AND b."paymentStatus" IN ('paid', 'cash_confirmed', 'partially_refunded', 'refunded'))
-          OR (b."status" = 'cancelled' AND b."paymentStatus" <> 'refund_pending')
+          OR (b."status" = 'cancelled' AND b."paymentStatus" NOT IN ('refund_pending', 'on_hold_dispute'))
         )
         AND NOT EXISTS (SELECT 1 FROM "PaymentTransactions" p WHERE p."bookingId" = b."id" AND p."kind" = 'refund' AND p."status" IN ('pending', 'processing'))
       LIMIT ${BATCH}`);

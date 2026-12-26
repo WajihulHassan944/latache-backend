@@ -72,8 +72,15 @@ describe('accounting posting rules', () => {
     expect(on(draft, ACC.ServiceFees)).toBe(-15);
   });
 
+  it('books VAT apart from the fee kept on a no-show', () => {
+    const draft = recognitionDraft({ ...settle, status: 'cancelled', taxAmount: 4, donationAmount: 0, balance: 25 }, 'MAD');
+    expect(on(draft, ACC.VatPayable)).toBe(-4);
+    expect(on(draft, ACC.CancellationFees)).toBe(-21);
+    expect(total(draft)).toBe(0);
+  });
+
   it('books a kept late-cancellation fee', () => {
-    const draft = recognitionDraft({ ...settle, status: 'cancelled', balance: 25 }, 'MAD');
+    const draft = recognitionDraft({ ...settle, status: 'cancelled', taxAmount: 0, donationAmount: 0, balance: 25 }, 'MAD');
     expect(on(draft, ACC.CancellationFees)).toBe(-25);
   });
 

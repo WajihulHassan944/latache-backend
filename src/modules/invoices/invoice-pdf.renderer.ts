@@ -353,6 +353,8 @@ export function renderInvoicePdf(invoice: InvoiceDocument): Promise<Buffer> {
         ? `This credit note reverses invoice ${String(details.originalInvoiceNumber ?? '')} for your Tasker security deposit, which has been refunded to you in full.`
         : isCredit
         ? `This credit note reverses part or all of invoice ${String(details.originalInvoiceNumber ?? '')} for booking ${bookingRef(invoice.bookingId)}. The amount is returned to your original payment method or wallet.`
+        : details.kind === 'no_show'
+        ? 'The Tasker arrived for this booking and could not reach you, so the prepayment was charged. Any amount refunded after review is shown on a separate credit note.'
         : details.kind === 'late_cancellation'
         ? 'This booking was cancelled inside the late-cancellation window. The fee above was kept under the cancellation policy and the rest of your payment was refunded.'
         : invoice.type === 'tasker_deposit'
