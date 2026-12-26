@@ -125,7 +125,7 @@ export class SeoManagementService {
       this.prisma.contentPage.findMany({ where: { isPublished: true, status: 'published' }, select: { slug: true, updatedAt: true } }),
       this.prisma.seoSitemapEntry.findMany({ where: { isActive: true }, orderBy: { path: 'asc' } }),
       settings.includeServices ? this.prisma.service.findMany({ where: { isActive: true, slug: { not: null } }, select: { slug: true, updatedAt: true } }) : Promise.resolve([]),
-      settings.includePublicTaskers ? this.prisma.user.findMany({ where: { isProfilePublic: true, isVerified: true, deletedAt: null, accountStatus: 'active', roles: { has: 'tasker' } }, select: { id: true, updatedAt: true } }) : Promise.resolve([]),
+      settings.includePublicTaskers ? this.prisma.user.findMany({ where: { isProfilePublic: true, isVerified: true, deletedAt: null, accountStatus: 'active', roles: { has: 'tasker' }, onboardingStatus: 'approved', taskerProfile: { is: { status: 'active' } } }, select: { id: true, updatedAt: true } }) : Promise.resolve([]),
     ]);
     const noindexPaths = new Set(seoPages.filter((p) => !p.robotsIndex).map((p) => p.path));
     for (const seoPage of seoPages) if (seoPage.robotsIndex && seoPage.locale === this.locales.defaultLocale) add(seoPage.path, { lastmod: seoPage.updatedAt, priority: seoPage.priority, changefreq: seoPage.changeFrequency });

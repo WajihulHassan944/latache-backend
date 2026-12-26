@@ -281,6 +281,61 @@ export class PlatformSettingsService {
   }
 
   /**
+   * The service fee customers pay on top of each Tasker's hourly rate, as a
+   * percentage to show next to the price (same rules as calculatePricingCharges).
+   * Null when a surcharge or minimum fee makes the real percentage depend on the
+   * booking itself, so the UI never states a wrong number.
+   */
+  async listedServiceFeePercents(taskerIds: number[]): Promise<Map<number, number | null>> {
+    if (!taskerIds.length) return new Map();
+    const [commission, taskers, planCatalogRow] = await Promise.all([
+      this.section<CommissionSettingsDto>('commission'),
+      this.prisma.user.findMany({
+        where: { id: { in: taskerIds } },
+        select: {
+          id: true,
+          eliteTier: {
+            select: {
+              code: true,
+              benefits: {
+                where: { code: 'tier_commission_policy', isActive: true },
+                select: { id: true },
+                take: 1,
+              },
+            },
+          },
+          taskerSubscriptions: { where: { status: 'active' }, select: { planId: true }, take: 1 },
+        },
+      }),
+      this.prisma.platformSetting.findUnique({ where: { key: TASKER_PLAN_CATALOG_SETTING_KEY } }),
+    ]);
+    const dependsOnBooking =
+      Boolean(commission.categoryOverridesEnabled) ||
+      Number(commission.sameDaySurchargePercent ?? 0) > 0 ||
+      Number(commission.weekendSurchargePercent ?? 0) > 0 ||
+      Number(commission.minimumCommissionAmount ?? 0) > 0;
+    const plans = resolveTaskerPlanCatalog(planCatalogRow?.value);
+    return new Map(
+      taskers.map((tasker) => {
+        if (dependsOnBooking) return [tasker.id, null];
+        const tier = tasker.eliteTier?.benefits.length ? tasker.eliteTier.code.toLowerCase() : 'standard';
+        const base = Number(
+          (tier === 'gold'
+            ? commission.goldRatePercent
+            : tier === 'platinum'
+              ? commission.platinumRatePercent
+              : tier === 'diamond'
+                ? commission.diamondRatePercent
+                : commission.standardRatePercent) ?? 0,
+        );
+        const planId = tasker.taskerSubscriptions[0]?.planId;
+        const plan = planId && isTaskerPlanId(planId) ? plans[planId].platformFeePercent : base;
+        return [tasker.id, Math.max(0, Math.min(100, Math.min(base, plan)))];
+      }),
+    );
+  }
+
+  /**
    * Calculates platform fee/tax for a NEW final charge using persisted policy.
    * Existing settled bookings are never retroactively recalculated.
    */

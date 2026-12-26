@@ -484,12 +484,16 @@ export class TaskersService {
       const financePolicy = await this.platformSettings.taskerFinancePolicy();
       const requireDeposit = financePolicy.signupDepositEnabled && financePolicy.signupDepositAmount > 0;
       const result = await this.repository.list(effectiveQuery, locale, requireDeposit);
+      const fees = await this.platformSettings.listedServiceFeePercents(
+        result.items.map((item) => Number(item.id)),
+      );
       return {
         ...result,
         currency: { code: currency.code, symbol: currency.symbol, market: currency.market },
         items: result.items.map((item) => ({
           ...item,
           pricePerHour: this.platformSettings.convertUsdAmount(item.pricePerHour, currency),
+          serviceFeePercent: fees.get(Number(item.id)) ?? null,
         })),
       };
     } catch (error) {
@@ -515,8 +519,10 @@ export class TaskersService {
       this.platformSettings.currencyContext(),
     ]);
     if (!tasker) throw new NotFoundException('Tasker not found');
+    const fees = await this.platformSettings.listedServiceFeePercents([id]);
     return {
       ...tasker,
+      serviceFeePercent: fees.get(id) ?? null,
       pricePerHour: this.platformSettings.convertUsdAmount(tasker.pricePerHour, currency),
       services: tasker.services.map((service) => ({
         ...service,

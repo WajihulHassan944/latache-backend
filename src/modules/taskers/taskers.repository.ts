@@ -28,6 +28,7 @@ interface TaskerListRow {
   vehicles: string[] | null;
   workImages: string[] | null;
   isElite: boolean;
+  isDocVerified: boolean;
   serviceAreaLat: Numeric | null;
   serviceAreaLng: Numeric | null;
   serviceAreaRadiusKm: Numeric | null;
@@ -277,7 +278,7 @@ export class TaskersRepository {
           u."reviewsCount", u."bio", u."completedTasks", u."yearsOfExperience", u."vehicles", u."workImages",
           u."isElite", u."serviceAreaLat", u."serviceAreaLng", u."serviceAreaRadiusKm",
           u."serviceAreaCity", u."serviceAreaArea", u."submittedAt",
-          u."tagline", u."coverPhoto",
+          u."tagline", u."coverPhoto", u."isDocVerified",
           (
             SELECT COALESCE(json_agg(json_build_object(
               'slug', sk_s."slug",
@@ -361,6 +362,7 @@ export class TaskersRepository {
         serviceImageUrl: row.serviceImageUrl ?? '',
         workImages: row.workImages || [],
         isElite: row.isElite,
+        idVerified: Boolean(row.isDocVerified),
         eliteTier: row.eliteTierCode ? { code: row.eliteTierCode, rank: row.eliteRank } : null,
         eliteProfileBadgeVisible: Boolean(row.eliteProfileBadgeVisible),
         planBadge: row.planBadge,

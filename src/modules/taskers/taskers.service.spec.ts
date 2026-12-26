@@ -21,6 +21,7 @@ function buildService(listResult: unknown) {
     taskerFinancePolicy: jest.fn().mockResolvedValue({ signupDepositEnabled: false, signupDepositAmount: 0 }),
     convertPlatformAmountToUsd: jest.fn((value: number) => value),
     convertUsdAmount: jest.fn((value: number) => value),
+    listedServiceFeePercents: jest.fn(async (ids: number[]) => new Map(ids.map((id) => [id, 15]))),
   } as unknown as PlatformSettingsService;
   const service = new TaskersService(
     {} as PrismaService,
@@ -66,6 +67,7 @@ function buildSubmitService(
     currencyContext: jest.fn().mockResolvedValue(currency),
     convertPlatformAmountToUsd: jest.fn((value: number) => value),
     convertUsdAmount: jest.fn((value: number) => value),
+    listedServiceFeePercents: jest.fn(async (ids: number[]) => new Map(ids.map((id) => [id, 15]))),
   } as unknown as PlatformSettingsService;
   const alerts = { raise: jest.fn() } as unknown as AdminAlertsService;
   const service = new TaskersService(prisma, repository, {} as ReviewsService, platformSettings, {} as UploadsService, alerts);

@@ -6,6 +6,7 @@ import { AdminAuditService } from '../../admin-audit/admin-audit.service';
 import { LocaleService } from '../../localization/locale.service';
 import { AppCacheService, CacheNamespace } from '../../../infrastructure/redis/app-cache.service';
 import { normalizePagination } from '../../../common/utils/pagination.util';
+import { isWithinMorocco } from '../../../common/utils/morocco.util';
 import type {
   ContentBlockTranslationDto,
   ContentListQueryDto,
@@ -74,9 +75,10 @@ export class ContentManagementService {
       const demand = await this.prisma.booking.groupBy({ by: ['serviceId'], where: { createdAt: { gte: since }, status: { notIn: ['cancelled', 'declined', 'rejected'] } }, _count: { _all: true }, orderBy: { _count: { serviceId: 'desc' } }, take: 8 });
       const serviceIds = demand.map((x) => x.serviceId);
       if (!serviceIds.length) return { items: [] };
-      const taskers = await this.prisma.user.findMany({ where: { roles: { has: 'tasker' }, deletedAt: null, accountStatus: 'active', isVerified: true, isDocVerified: true, onboardingStatus: 'approved', taskerProfile: { is: { status: 'active' } }, userServices: { some: { serviceId: { in: serviceIds } } } }, select: { id: true, firstName: true, lastName: true, profilePicture: true, rating: true, reviewsCount: true, completedTasks: true, serviceAreaCity: true, userServices: { where: { serviceId: { in: serviceIds } }, select: { serviceId: true, hourlyRate: true } } }, take: 12, orderBy: [{ rating: 'desc' }, { reviewsCount: 'desc' }, { completedTasks: 'desc' }] });
+      const taskers = await this.prisma.user.findMany({ where: { roles: { has: 'tasker' }, deletedAt: null, accountStatus: 'active', isVerified: true, isDocVerified: true, onboardingStatus: 'approved', taskerProfile: { is: { status: 'active' } }, userServices: { some: { serviceId: { in: serviceIds } } } }, select: { id: true, firstName: true, lastName: true, profilePicture: true, rating: true, reviewsCount: true, completedTasks: true, serviceAreaCity: true, serviceAreaLat: true, serviceAreaLng: true, userServices: { where: { serviceId: { in: serviceIds } }, select: { serviceId: true, hourlyRate: true } } }, take: 12, orderBy: [{ rating: 'desc' }, { reviewsCount: 'desc' }, { completedTasks: 'desc' }] });
       const demandMap = new Map(demand.map((x) => [x.serviceId, x._count._all]));
-      return { items: taskers.map((tasker) => { const best = [...tasker.userServices].sort((a, b) => (demandMap.get(b.serviceId) ?? 0) - (demandMap.get(a.serviceId) ?? 0))[0]; return { id: tasker.id, name: `${tasker.firstName ?? ''} ${tasker.lastName ?? ''}`.trim(), avatar: tasker.profilePicture ?? '', rating: Number(tasker.rating), reviewsCount: tasker.reviewsCount, completedTasks: tasker.completedTasks, serviceAreaCity: tasker.serviceAreaCity, matchedServiceId: best?.serviceId ?? null, hourlyRate: best?.hourlyRate != null ? Number(best.hourlyRate) : null, demandScore: best ? demandMap.get(best.serviceId) ?? 0 : 0 }; }) };
+      const inMorocco = taskers.filter((tasker) => tasker.serviceAreaLat == null || tasker.serviceAreaLng == null || isWithinMorocco(Number(tasker.serviceAreaLat), Number(tasker.serviceAreaLng)));
+      return { items: inMorocco.map((tasker) => { const best = [...tasker.userServices].sort((a, b) => (demandMap.get(b.serviceId) ?? 0) - (demandMap.get(a.serviceId) ?? 0))[0]; return { id: tasker.id, name: `${tasker.firstName ?? ''} ${tasker.lastName ?? ''}`.trim(), avatar: tasker.profilePicture ?? '', rating: Number(tasker.rating), reviewsCount: tasker.reviewsCount, completedTasks: tasker.completedTasks, serviceAreaCity: tasker.serviceAreaCity, matchedServiceId: best?.serviceId ?? null, hourlyRate: best?.hourlyRate != null ? Number(best.hourlyRate) : null, demandScore: best ? demandMap.get(best.serviceId) ?? 0 : 0 }; }) };
     });
   }
 
