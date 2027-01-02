@@ -34,6 +34,7 @@ describe('SupportService — appeals', () => {
       {} as never,
       {} as never,
       config as never,
+      {} as never,
     );
     return { service, prisma };
   }

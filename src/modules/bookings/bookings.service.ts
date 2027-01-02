@@ -3888,7 +3888,7 @@ export class BookingsService {
             id: String(booking.tasker.id),
             name: `${booking.tasker.firstName ?? ''} ${booking.tasker.lastName ?? ''}`.trim(),
             profilePicture: booking.tasker.profilePicture ?? '',
-            phone: `${booking.tasker.phoneCountryCode ?? ''}${booking.tasker.phoneNumber ?? ''}`,
+            phone: '', // not shared: in-app chat and calls only
             rating: Number(booking.tasker.rating),
             reviewsCount: booking.tasker.reviewsCount,
             completedTasks: booking.tasker.completedTasks,
@@ -3898,7 +3898,7 @@ export class BookingsService {
             id: String(booking.customer.id),
             name: `${booking.customer.firstName ?? ''} ${booking.customer.lastName ?? ''}`.trim(),
             profilePicture: booking.customer.profilePicture ?? '',
-            phone: `${booking.customer.phoneCountryCode ?? ''}${booking.customer.phoneNumber ?? ''}`,
+            phone: '', // not shared: in-app chat and calls only
             rating: Number(booking.customer.rating),
           };
 

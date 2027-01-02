@@ -322,6 +322,28 @@ export default () => {
       maxAttempts: asPositiveInteger(process.env.FCM_MAX_ATTEMPTS, 8),
       retryBaseMs: asPositiveInteger(process.env.FCM_RETRY_BASE_MS, 2_000),
     },
+    chatGuard: {
+      enabled: asBoolean(process.env.CHAT_GUARD_ENABLED, true),
+      strikeLimit: asPositiveInteger(process.env.CHAT_GUARD_STRIKE_LIMIT, 3),
+      strikeWindowHours: asPositiveInteger(process.env.CHAT_GUARD_STRIKE_WINDOW_HOURS, 24),
+    },
+    /** Gemini on Vertex AI, for the support assistant and the second look at unclear chat messages. */
+    gemini: {
+      enabled: asBoolean(process.env.GEMINI_ENABLED, false),
+      projectId: (process.env.GEMINI_PROJECT_ID ?? '').trim(),
+      location: (process.env.GEMINI_LOCATION ?? 'global').trim(),
+      model: (process.env.GEMINI_MODEL ?? 'gemini-3.1-flash-lite').trim(),
+      timeoutMs: asPositiveInteger(process.env.GEMINI_TIMEOUT_MS, 20_000),
+      guardTimeoutMs: asPositiveInteger(process.env.GEMINI_GUARD_TIMEOUT_MS, 5_000),
+      embeddingModel: (process.env.GEMINI_EMBEDDING_MODEL ?? 'gemini-embedding-001').trim(),
+      embeddingLocation: (process.env.GEMINI_EMBEDDING_LOCATION ?? 'us-central1').trim(),
+      /** Once the estimate reaches this, chats go to the support team until next month. */
+      monthlyBudgetUsd: asPositiveNumber(process.env.GEMINI_MONTHLY_BUDGET_USD, 20),
+      /** Keep in step with GEMINI_MODEL; used only for the budget estimate. */
+      inputPricePerMillion: asPositiveNumber(process.env.GEMINI_INPUT_PRICE_PER_MILLION, 0.25),
+      outputPricePerMillion: asPositiveNumber(process.env.GEMINI_OUTPUT_PRICE_PER_MILLION, 1.5),
+      dailyMessageLimit: asPositiveInteger(process.env.ASSISTANT_DAILY_MESSAGE_LIMIT, 30),
+    },
     mail: {
       provider: (
         process.env.MAIL_PROVIDER ??

@@ -39,6 +39,7 @@ export const SUPPORT_ADMIN_VIEWS = [
   'customer_issues',
   'tasker_issues',
   'escalated',
+  'overdue',
   'live_chat',
   'reports',
 ] as const;

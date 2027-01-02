@@ -30,14 +30,14 @@ describe('PersonSummaryView.lastSeenAt (presence initial snapshot)', () => {
     expect(summarize(person(null)).lastSeenAt).toBeNull();
   });
 
-  it('leaves the other summary fields unchanged', () => {
+  it('never exposes the phone number of the other side', () => {
     expect(summarize(person(null))).toEqual({
       id: '31',
       name: 'Ayesha Khan',
       avatar: '',
       role: 'tasker',
-      phoneCountryCode: '+92',
-      phoneNumber: '3001234567',
+      phoneCountryCode: '',
+      phoneNumber: '',
       lastSeenAt: null,
       isOnline: false,
     });

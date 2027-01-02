@@ -126,6 +126,8 @@ model User {
   taskLocations                TaskerTaskLocation[]
   taskComplaintsFiled          TaskComplaint[]             @relation("TaskComplaintFiledBy")
   safetyReportsFiled           SafetyReport[]              @relation("SafetyReportReporter")
+  chatGuardEvents              ChatGuardEvent[]
+  assistantSessions            AssistantSession[]
   disputesAssigned             TaskComplaint[]             @relation("DisputeAssignedAdmin")
   disputesResolved             TaskComplaint[]             @relation("DisputeResolvedBy")
   disputeEvidenceUploaded      DisputeEvidence[]           @relation("DisputeEvidenceUploader")
@@ -1851,6 +1853,8 @@ model SupportTicket {
   assignedAdminId   Int?
   firstResponseAt   DateTime? @db.Timestamptz(6)
   waitingSince      DateTime? @db.Timestamptz(6)
+  /// The reply deadline counts from here: the opening plus any time spent waiting for the user; restarts on reopening.
+  slaStartAt        DateTime  @default(now()) @db.Timestamptz(6)
   escalatedAt       DateTime? @db.Timestamptz(6)
   escalationReason  String?   @db.VarChar(1000)
   resolvedAt        DateTime? @db.Timestamptz(6)
@@ -1868,6 +1872,7 @@ model SupportTicket {
   assignedAdmin User?                  @relation("SupportTicketAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "SupportTickets_assignedAdminId_fkey")
   booking       Booking?               @relation(fields: [bookingId], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "SupportTickets_bookingId_fkey")
   messages      SupportTicketMessage[]
+  insights      SupportTicketInsights?
 
   @@unique([userId, requesterRole, clientRequestId], map: "support_tickets_user_role_client_request_unique")
   @@index([userId, status, updatedAt], map: "support_tickets_user_status_updated_idx")
@@ -2778,4 +2783,135 @@ model NameChangeRequest {
   @@index([status, createdAt], map: "name_change_requests_status_created_idx")
   @@index([userId, createdAt], map: "name_change_requests_user_created_idx")
   @@map("NameChangeRequests")
+}
+
+/// One message stopped or flagged by the customer-Tasker chat guard. Contacts are masked in the excerpt.
+model ChatGuardEvent {
+  id             String    @id @default(cuid()) @db.VarChar(40)
+  userId         Int
+  userRole       String    @db.VarChar(16)
+  conversationId String    @db.VarChar(40)
+  action         String    @db.VarChar(16) // blocked | flagged
+  source         String    @db.VarChar(16) // rules | model
+  categories     String[]  @db.VarChar(32)
+  excerpt        String    @db.VarChar(500)
+  reviewedAt     DateTime? @db.Timestamptz(6)
+  reviewedById   Int?
+  /// false = an admin marked it a mistake; it no longer counts towards a chat restriction.
+  upheld         Boolean?
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "chat_guard_events_user_created_idx")
+  @@index([reviewedAt, createdAt], map: "chat_guard_events_review_created_idx")
+  @@map("ChatGuardEvents")
+}
+
+/// Admin-written answers the support assistant may use.
+model AssistantArticle {
+  id          String   @id @default(cuid()) @db.VarChar(40)
+  title       String   @db.VarChar(255)
+  body        String   @db.Text
+  audience    String   @default("all") @db.VarChar(16) // all | customer | tasker
+  isPublished Boolean  @default(false)
+  updatedById Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  chunks AssistantChunk[]
+
+  @@index([isPublished, updatedAt], map: "assistant_articles_published_idx")
+  @@map("AssistantArticles")
+}
+
+/// Searchable piece of an article. An empty embedding means keyword search only.
+model AssistantChunk {
+  id             String  @id @default(cuid()) @db.VarChar(40)
+  articleId      String  @db.VarChar(40)
+  position       Int
+  content        String  @db.Text
+  embedding      Float[]
+  embeddingModel String? @db.VarChar(120)
+
+  article AssistantArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, position], map: "assistant_chunks_article_position_key")
+  @@map("AssistantChunks")
+}
+
+model AssistantSession {
+  id        String   @id @default(cuid()) @db.VarChar(40)
+  userId    Int
+  userRole  String   @db.VarChar(16)
+  status    String   @default("active") @db.VarChar(16) // active | handed_over
+  ticketId  Int?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages AssistantMessage[]
+
+  @@index([userId, userRole, updatedAt], map: "assistant_sessions_user_updated_idx")
+  @@map("AssistantSessions")
+}
+
+model AssistantMessage {
+  id         String   @id @default(cuid()) @db.VarChar(40)
+  sessionId  String   @db.VarChar(40)
+  role       String   @db.VarChar(16) // user | assistant
+  content    String   @db.Text
+  articleIds String[] @db.VarChar(40)
+  bookingIds Int[]
+  needsHuman Boolean?
+  helpful    Boolean?
+  latencyMs  Int?
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  session AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt], map: "assistant_messages_session_created_idx")
+  @@map("AssistantMessages")
+}
+
+/// Gemini tokens per calendar month (UTC), used to stop at the monthly budget.
+model AssistantUsage {
+  month        String   @id @db.VarChar(7) // 2026-12
+  requests     Int      @default(0)
+  inputTokens  BigInt   @default(0)
+  outputTokens BigInt   @default(0)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  @@map("AssistantUsage")
+}
+
+/// What the AI made of a ticket. Kept apart so the ticket itself only holds facts.
+model SupportTicketInsights {
+  ticketId          Int       @id
+  summary           String?   @db.Text
+  nextStep          String?   @db.VarChar(500)
+  sentiment         String?   @db.VarChar(16) // calm | worried | upset
+  language          String?   @db.VarChar(40)
+  suggestedCategory String?   @db.VarChar(64)
+  suggestedPriority String?   @db.VarChar(16)
+  changes           String[]  @db.VarChar(80) // what the AI changed on the ticket, e.g. priority:high
+  messageCount      Int       @default(0)
+  slaAlertedAt      DateTime? @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("SupportTicketInsights")
+}
+
+/// Ready-made answers for the support team. [name] becomes the user's first name.
+model SupportSavedReply {
+  id          String   @id @default(cuid()) @db.VarChar(40)
+  title       String   @db.VarChar(120)
+  body        String   @db.Text
+  updatedById Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  @@map("SupportSavedReplies")
 }

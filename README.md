@@ -1,3 +1,9 @@
+# Repository layout
+
+The API is at the root and the web app is in `frontend/` (`frontend/apps/web`). Each installs and builds on its own: `npm ci && npm run build` here, `pnpm install && pnpm build` in `frontend/`.
+
+To bring in newer commits from the separate frontend repository: `git subtree pull --prefix=frontend https://github.com/techclues/latache-FE.git main`.
+
 # v3.33.0
 
 FCM push notification support is included. See `docs/fcm-push-notifications.md` for server and client setup.

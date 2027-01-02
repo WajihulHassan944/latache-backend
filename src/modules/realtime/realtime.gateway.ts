@@ -622,7 +622,7 @@ export class RealtimeGateway
       },
     });
     if (participant) return true;
-    if (identity.role === UserRole.SuperAdmin || identity.permissions.includes('bookings.read')) {
+    if (identity.role === UserRole.SuperAdmin || (identity.role === UserRole.Admin && identity.permissions.includes('bookings.read'))) {
       const exists = await this.prisma.booking.count({ where: { id: bookingId } });
       if (exists) return false;
     }

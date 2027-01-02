@@ -873,6 +873,10 @@ export const validateEnvironment = (environment: Environment): Environment => {
     }
   }
 
+  if ((environment.GEMINI_ENABLED ?? 'false').trim().toLowerCase() === 'true' && !present(environment.GEMINI_PROJECT_ID)) {
+    errors.push('GEMINI_PROJECT_ID is required when GEMINI_ENABLED=true');
+  }
+
   if (isProductionLike(nodeEnvironment)) {
     if (!redisEnabled || !redisRequired || !jobsEnabled || !jobSchedulerEnabled) {
       errors.push(

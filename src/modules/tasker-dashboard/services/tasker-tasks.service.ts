@@ -530,8 +530,9 @@ export class TaskerTasksService {
         id: String(booking.customer.id),
         name: `${booking.customer.firstName ?? ''} ${booking.customer.lastName ?? ''}`.trim(),
         avatar: booking.customer.profilePicture ?? '',
-        phoneCountryCode: booking.customer.phoneCountryCode ?? '',
-        phoneNumber: booking.customer.phoneNumber ?? '',
+        // Kept for response shape; numbers are not shared (in-app chat and calls only).
+        phoneCountryCode: '',
+        phoneNumber: '',
       },
       destination: {
         label: booking.locationLabel,
@@ -1008,8 +1009,9 @@ export class TaskerTasksService {
         id: String(booking.customer.id),
         name: `${booking.customer.firstName ?? ''} ${booking.customer.lastName ?? ''}`.trim(),
         avatar: booking.customer.profilePicture ?? '',
-        phoneCountryCode: booking.customer.phoneCountryCode ?? '',
-        phoneNumber: booking.customer.phoneNumber ?? '',
+        // Kept for response shape; numbers are not shared (in-app chat and calls only).
+        phoneCountryCode: '',
+        phoneNumber: '',
       },
       location: {
         label: booking.locationLabel,

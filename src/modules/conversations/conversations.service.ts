@@ -10,6 +10,7 @@ import { normalizePagination } from '../../common/utils/pagination.util';
 import { hasPrismaErrorCode } from '../../database/prisma-error.util';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma, type User } from '../../generated/prisma/client';
+import { ChatGuardService } from '../chat-guard/chat-guard.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeCallsService } from '../realtime/realtime-calls.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -56,8 +57,6 @@ const PERSON_SELECT = {
   firstName: true,
   lastName: true,
   profilePicture: true,
-  phoneCountryCode: true,
-  phoneNumber: true,
   lastSeenAt: true,
 } as const;
 
@@ -66,8 +65,6 @@ type PersonRow = {
   firstName: string | null;
   lastName: string | null;
   profilePicture: string | null;
-  phoneCountryCode: string | null;
-  phoneNumber: string | null;
   lastSeenAt: Date | null;
 };
 
@@ -116,6 +113,7 @@ export class ConversationsService {
     private readonly uploads: UploadsService,
     private readonly calls: RealtimeCallsService,
     private readonly gateway: RealtimeGateway,
+    private readonly guard: ChatGuardService,
   ) {}
 
   capabilities(): ConversationCapabilitiesView {
@@ -412,6 +410,7 @@ export class ConversationsService {
       }
     }
 
+    await this.guard.assertAllowed(user, conversationId, body);
     const attachments = await this.uploads.verifyConversationAttachments(user, attachmentRequests);
     const recipientId = conversation.customerId === user.id ? conversation.taskerId : conversation.customerId;
     const senderRole = conversation.customerId === user.id ? 'customer' : 'tasker';
@@ -776,8 +775,9 @@ export class ConversationsService {
       name: `${person.firstName ?? ''} ${person.lastName ?? ''}`.trim(),
       avatar: person.profilePicture ?? '',
       role,
-      phoneCountryCode: person.phoneCountryCode ?? '',
-      phoneNumber: person.phoneNumber ?? '',
+      // Never shared between the two sides; they talk through in-app chat and calls.
+      phoneCountryCode: '',
+      phoneNumber: '',
       // Initial presence snapshot for a viewer who connects after the counterparty;
       // live presence:online/offline events refine it. null = never connected.
       lastSeenAt: person.lastSeenAt?.toISOString() ?? null,

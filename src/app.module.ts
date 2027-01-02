@@ -57,6 +57,7 @@ import { ReferralsModule } from './modules/referrals/referrals.module';
 import { ContentManagementModule } from './modules/content-management/content-management.module';
 import { SeoManagementModule } from './modules/seo-management/seo-management.module';
 import { GuestModule } from './modules/guest/guest.module';
+import { AssistantModule } from './modules/assistant/assistant.module';
 import { AddressesModule } from './modules/addresses/addresses.module';
 
 @Module({
@@ -105,6 +106,7 @@ import { AddressesModule } from './modules/addresses/addresses.module';
     AdminFinanceModule,
     AdminServicesModule,
     SupportModule,
+    AssistantModule,
     RealtimeModule,
     TaskerFinanceModule,
     NotificationsModule,

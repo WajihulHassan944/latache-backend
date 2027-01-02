@@ -33,7 +33,9 @@ import type {
   SupportFeedbackDto,
   SupportTicketUserActionDto,
 } from './dto/support.dto';
-import { ACTIVE_SUPPORT_STATUSES } from './support.constants';
+import { ACTIVE_SUPPORT_STATUSES, SUPPORT_PRIORITIES } from './support.constants';
+import { overdueWhere, resumeClock, ticketSla } from './support-sla.util';
+import { TicketAiService } from './ticket-ai.service';
 
 const SUPPORT_USER_ROLES = new Set<string>([UserRole.Customer, UserRole.Tasker]);
 
@@ -59,6 +61,7 @@ export class SupportService {
     private readonly realtime: RealtimeOutboxService,
     private readonly uploads: UploadsService,
     private readonly config: ConfigService,
+    private readonly ticketAi: TicketAiService,
   ) {}
 
   /**
@@ -245,6 +248,7 @@ export class SupportService {
         );
         return created;
       });
+      this.ticketAi.triageInBackground(ticket.id);
       return this.detailForUser(user, ticket.id);
     } catch (error) {
       if (dto.clientRequestId && hasPrismaErrorCode(error, 'P2002')) {
@@ -281,7 +285,8 @@ export class SupportService {
               profilePicture: true,
             },
           },
-          _count: { select: { messages: true } },
+          // Internal notes are the team's: not even their number is shown.
+          _count: { select: { messages: { where: { isInternalNote: false } } } },
         },
         orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
         skip: offset,
@@ -330,7 +335,8 @@ export class SupportService {
             service: { select: { id: true, name: true, slug: true, icon: true } },
           },
         },
-        _count: { select: { messages: true } },
+        // Internal notes are the team's: not even their number is shown.
+          _count: { select: { messages: { where: { isInternalNote: false } } } },
       },
     });
     if (!ticket) throw new NotFoundException('Support ticket not found');
@@ -417,7 +423,7 @@ export class SupportService {
             ...(lockedTicket.status === 'waiting'
               ? {
                   status: lockedTicket.assignedAdminId ? 'in_progress' : 'open',
-                  waitingSince: null,
+                  ...resumeClock(lockedTicket, new Date()),
                 }
               : {}),
           },
@@ -493,6 +499,7 @@ export class SupportService {
           escalatedAt: null,
           escalationReason: null,
           waitingSince: null,
+          slaStartAt: new Date(),
           reopenedCount: { increment: 1 },
           lastMessageAt: new Date(),
         },
@@ -612,12 +619,15 @@ export class SupportService {
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 100,
         },
+        insights: true,
         _count: { select: { messages: true } },
       },
     });
     if (!ticket) throw new NotFoundException('Support ticket not found');
     return {
       ...this.serializeTicket(ticket),
+      sla: ticketSla(ticket),
+      insights: ticket.insights,
       description: ticket.description,
       attachments: Array.isArray(ticket.attachments) ? ticket.attachments : [],
       user: {
@@ -796,7 +806,7 @@ export class SupportService {
             lastMessageAt: now,
             ...(!internalNote && !lockedTicket.firstResponseAt ? { firstResponseAt: now } : {}),
             ...(!internalNote && ['open', 'waiting'].includes(lockedTicket.status)
-              ? { status: 'in_progress', waitingSince: null }
+              ? { status: 'in_progress', ...resumeClock(lockedTicket, now) }
               : {}),
             ...(!internalNote && !lockedTicket.assignedAdminId
               ? { assignedAdminId: actor.id }
@@ -945,7 +955,7 @@ export class SupportService {
           where: { id: ticketId },
           data: {
             status: dto.action === 'start' ? 'in_progress' : 'waiting',
-            waitingSince: dto.action === 'start' ? null : now,
+            ...(dto.action === 'start' ? resumeClock(ticket, now) : { waitingSince: ticket.waitingSince ?? now }),
             assignedAdminId: ticket.assignedAdminId ?? actor.id,
           },
         });
@@ -992,7 +1002,7 @@ export class SupportService {
             escalatedAt: now,
             escalationReason: reason,
             assignedAdminId: ticket.assignedAdminId ?? actor.id,
-            waitingSince: null,
+            ...resumeClock(ticket, now),
           },
         });
         await this.audit.record(
@@ -1033,7 +1043,7 @@ export class SupportService {
             resolvedAt: now,
             resolutionSummary,
             assignedAdminId: ticket.assignedAdminId ?? actor.id,
-            waitingSince: null,
+            ...resumeClock(ticket, now),
           },
         });
         await this.audit.record(
@@ -1091,6 +1101,7 @@ export class SupportService {
             escalatedAt: null,
             escalationReason: null,
             waitingSince: null,
+            slaStartAt: now,
             reopenedCount: { increment: 1 },
             assignedAdminId: actor.id,
             lastMessageAt: now,
@@ -1113,13 +1124,20 @@ export class SupportService {
     return this.adminDetail(ticketId);
   }
 
-  private async adminTickets(query: AdminSupportQueryDto) {
-    const { page, limit, offset } = normalizePagination(query.page, query.limit, 30);
-    const where = this.adminWhere(query);
-    const [summary, rows, totalItems] = await Promise.all([
-      this.summary(),
+  /**
+   * Active tickets first, most important on top, then finished ones. Priority is stored as text,
+   * so the database would sort "high" below "low"; each group is therefore read in turn.
+   */
+  private async ticketPage(where: Prisma.SupportTicketWhereInput, offset: number, limit: number) {
+    const active = { in: [...ACTIVE_SUPPORT_STATUSES] };
+    const groups: Prisma.SupportTicketWhereInput[] = [
+      ...[...SUPPORT_PRIORITIES].reverse().map((priority) => ({ AND: [where, { priority, status: active }] })),
+      { AND: [where, { status: { notIn: [...ACTIVE_SUPPORT_STATUSES] } }] },
+    ];
+    const counts = await Promise.all(groups.map((group) => this.prisma.supportTicket.count({ where: group })));
+    const read = (group: Prisma.SupportTicketWhereInput, skip: number, take: number) =>
       this.prisma.supportTicket.findMany({
-        where,
+        where: group,
         include: {
           user: {
             select: {
@@ -1134,14 +1152,27 @@ export class SupportService {
           assignedAdmin: {
             select: { id: true, firstName: true, lastName: true, profilePicture: true },
           },
+          insights: { select: { sentiment: true } },
           _count: { select: { messages: true } },
         },
-        orderBy: [{ priority: 'desc' }, { lastMessageAt: 'desc' }],
-        skip: offset,
-        take: limit,
-      }),
-      this.prisma.supportTicket.count({ where }),
-    ]);
+        orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take,
+      });
+    const rows: Awaited<ReturnType<typeof read>> = [];
+    let skip = offset;
+    for (const [index, group] of groups.entries()) {
+      const count = counts[index] ?? 0;
+      if (rows.length < limit && skip < count) rows.push(...(await read(group, skip, limit - rows.length)));
+      skip = Math.max(0, skip - count);
+    }
+    return { rows, totalItems: counts.reduce((total, count) => total + count, 0) };
+  }
+
+  private async adminTickets(query: AdminSupportQueryDto) {
+    const { page, limit, offset } = normalizePagination(query.page, query.limit, 30);
+    const where = this.adminWhere(query);
+    const [summary, { rows, totalItems }] = await Promise.all([this.summary(), this.ticketPage(where, offset, limit)]);
     const unreadByTicket = await this.unreadSupportMessagesByTicket(
       rows.map((row) => row.id),
       'admin',
@@ -1156,6 +1187,8 @@ export class SupportService {
       items: rows.map((row) => ({
         ...this.serializeTicket(row),
         unreadCount: unreadByTicket.get(row.id) ?? 0,
+        sla: ticketSla(row),
+        sentiment: row.insights?.sentiment ?? null,
         user: {
           id: String(row.user.id),
           name: this.userName(row.user),
@@ -1323,12 +1356,13 @@ export class SupportService {
 
   private async summary() {
     const resolved24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [active, waiting, escalated, resolved, unreadParticipantMessages] = await Promise.all([
+    const [active, waiting, escalated, overdue, resolved, unreadParticipantMessages] = await Promise.all([
       this.prisma.supportTicket.count({
         where: { status: { in: [...ACTIVE_SUPPORT_STATUSES] } },
       }),
       this.prisma.supportTicket.count({ where: { status: 'waiting' } }),
       this.prisma.supportTicket.count({ where: { status: 'escalated' } }),
+      this.prisma.supportTicket.count({ where: overdueWhere() }),
       this.prisma.supportTicket.count({
         where: { resolvedAt: { gte: resolved24h } },
       }),
@@ -1344,6 +1378,7 @@ export class SupportService {
       activeTickets: active,
       waiting,
       escalated,
+      overdue,
       resolvedWithin24Hours: resolved,
       unreadParticipantMessages,
     };
@@ -1366,6 +1401,7 @@ export class SupportService {
     if (view === 'tasker_issues') where.requesterRole = UserRole.Tasker;
     if (view === 'escalated') where.status = 'escalated';
     if (view === 'live_chat') where.channel = 'live_chat';
+    if (view === 'overdue') where.AND = overdueWhere();
 
     if (search) {
       where.OR = [
@@ -1784,7 +1820,7 @@ export class SupportService {
       const load = new Map<number, number>();
       const grouped = await this.prisma.supportTicket.groupBy({
         by: ['assignedAdminId'],
-        where: { assignedAdminId: { in: admins.map((a) => a.id) }, status: { in: ['open', 'in_progress', 'waiting_on_user'] } },
+        where: { assignedAdminId: { in: admins.map((a) => a.id) }, status: { in: ['open', 'in_progress', 'waiting', 'escalated'] } },
         _count: { _all: true },
       });
       for (const row of grouped) if (row.assignedAdminId !== null) load.set(row.assignedAdminId, row._count._all);
@@ -1833,7 +1869,7 @@ export class SupportService {
         status: { in: ['open', 'in_progress'] },
         firstResponseAt: null,
         priority: { in: ['low', 'normal'] },
-        createdAt: { lte: new Date(now - agingAfterHours * 3_600_000) },
+        slaStartAt: { lte: new Date(now - agingAfterHours * 3_600_000) },
       },
       select: { id: true, subject: true },
       take: 50,
@@ -1847,8 +1883,30 @@ export class SupportService {
         `${this.ticketNumber(ticket.id)} is overdue`,
         `No reply sent after ${agingAfterHours}h: ${ticket.subject}`,
       ).catch(() => undefined);
+      await this.markSlaAlerted(ticket.id);
+    }
+    // Urgent and high tickets have a shorter deadline; the team hears about each one once.
+    const missed = await this.prisma.supportTicket.findMany({
+      where: {
+        AND: [
+          overdueWhere(now),
+          { priority: { in: ['high', 'urgent'] }, firstResponseAt: null },
+          { OR: [{ insights: null }, { insights: { slaAlertedAt: null } }] },
+        ],
+      },
+      select: { id: true, subject: true, priority: true },
+      take: 50,
+    });
+    for (const ticket of missed) {
+      await this.notifySupportTeam(ticket.id, `${this.ticketNumber(ticket.id)} is overdue`, `No reply yet (${ticket.priority} priority): ${ticket.subject}`).catch(() => undefined);
+      await this.markSlaAlerted(ticket.id);
     }
     return { assigned, aged };
+  }
+
+  private async markSlaAlerted(ticketId: number): Promise<void> {
+    const slaAlertedAt = new Date();
+    await this.prisma.supportTicketInsights.upsert({ where: { ticketId }, create: { ticketId, slaAlertedAt }, update: { slaAlertedAt } });
   }
 
   private async assertSupportAdmin(adminId: number): Promise<void> {
