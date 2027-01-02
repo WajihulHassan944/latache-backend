@@ -177,6 +177,42 @@ const hasForeignLink = (normalized: string): boolean => {
   });
 };
 
+const GOOGLE_HOST = /^(?:www\.|maps\.)?google\.(?:com|co\.ma|co\.uk|fr|es|be|nl|de|it|ca)$/;
+
+/**
+ * A position in or around Morocco, as copied from a map: "33.573110, -7.589843".
+ * 9 to 12 decimals are left out on purpose: that is where a phone number would fit.
+ */
+const COORDINATES = /(?<![\d.])(?:2\d|3[0-6])\.(?:\d{4,8}|\d{13,17})\s*[,;،\s]\s*-(?:\d|1[0-7])\.(?:\d{4,8}|\d{13,17})(?![\d.])/g;
+
+/** What a person can read in a Google Maps link, or null for any other link (Google redirects and forms too). */
+const readableMapsLink = (link: string): string | null => {
+  try {
+    const url = new URL(link.startsWith('http') ? link : `https://${link}`);
+    const isMap =
+      url.hostname === 'maps.app.goo.gl' ||
+      (url.hostname === 'goo.gl' && url.pathname.startsWith('/maps/')) ||
+      (GOOGLE_HOST.test(url.hostname) &&
+        (/^\/maps(?:\/|$)/.test(url.pathname) || (url.hostname.startsWith('maps.') && url.pathname === '/')));
+    if (!isMap || url.username || url.port) return null;
+    return decodeURIComponent(`${url.pathname} ${url.search} ${url.hash}`.replace(/\+/g, ' '))
+      .replace(/\bdata=![^\s/?&]*/g, ' ')
+      .replace(/\b0x[0-9a-f]+\b/g, ' ')
+      .replace(/\bcid=\d{15,20}\b/g, ' ');
+  } catch {
+    return null;
+  }
+};
+
+/** Sharing where the job is, is allowed. Any text inside the link stays, so a number hidden there is still found. */
+const withoutLocations = (normalized: string): string =>
+  normalized
+    .replace(/(?<![\w@.-])(?:https?:\/\/)?[a-z.]*(?:google\.|goo\.gl)[^\s]*/g, (link) => {
+      const readable = readableMapsLink(link);
+      return readable === null ? link : ` ${readable} `;
+    })
+    .replace(COORDINATES, ' location ');
+
 /** True when a message is little more than digits, i.e. may be one piece of a split number. */
 export const isDigitFragment = (text: string): boolean => {
   const normalized = normalizeForGuard(text);
@@ -186,7 +222,7 @@ export const isDigitFragment = (text: string): boolean => {
 };
 
 export const inspectMessage = (text: string): GuardResult => {
-  const normalized = normalizeForGuard(text);
+  const normalized = withoutLocations(normalizeForGuard(text));
   const compact = compactDigits(normalized);
   const spelled = spelledDigits(normalized);
   const blocked: GuardCategory[] = [];

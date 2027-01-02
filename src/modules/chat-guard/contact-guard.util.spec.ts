@@ -101,4 +101,50 @@ describe('contact guard', () => {
     expect(maskContacts('28/12/2026 at 10:00, or 2026-12-28 10:00')).toBe('28/12/2026 at 10:00, or 2026-12-28 10:00');
     expect(maskContacts('On 2026-12-28 for 300 MAD')).toBe('On 2026-12-28 for 300 MAD');
   });
+
+  it.each([
+    'https://maps.app.goo.gl/AbCdEf12345GhiJk6',
+    'Here is my house: https://maps.app.goo.gl/AbCdEf12345GhiJk6?g_st=iw thanks',
+    'https://goo.gl/maps/AbCdEf12345',
+    'https://www.google.com/maps?q=33.5731,-7.5898',
+    'https://maps.google.com/?q=33.573110,-7.589843',
+    'https://maps.google.com/maps?q=33.573110%2C-7.589843&z=17&hl=fr',
+    'https://www.google.com/maps/place/Rue+Ibn+Batouta,+Casablanca/@33.5731104,-7.5898434,17z/data=!3m1!4b1!4m6!3m5!1s0xda7d282e4bd6ef3:0x1b2c3d4e5f607182!8m2!3d33.5731104!4d-7.5898434!16s%2Fg%2F11c5?entry=ttu',
+    'https://www.google.co.ma/maps/dir//33.5731104,-7.5898434',
+    'https://maps.google.com/maps?cid=1234567890123456789',
+    '33.573110, -7.589843',
+    '33.57311023456789, -7.58984312345678',
+    'my place is 31.6295,-7.9811 second floor',
+    `33°34'23.2"N 7°35'23.4"W`,
+  ])('allows a shared location: %s', (text) => {
+    expect(inspectMessage(text).blocked).toEqual([]);
+  });
+
+  it.each([
+    ['https://www.google.com/maps/search/0612345678', 'phone'],
+    ['https://www.google.com/maps?q=06+12+34+56+78', 'phone'],
+    ['https://www.google.com/maps/place/06%2012%2034%2056%2078', 'phone'],
+    ['https://maps.app.goo.gl/0612345678', 'phone'],
+    ['https://maps.app.goo.gl/AbCdEf#0612345678', 'phone'],
+    ['https://www.google.com/maps/search/whatsapp+me', 'messaging_app'],
+    ['https://www.google.com/maps/search/karim@gmail.com', 'email'],
+    ['https://maps.app.goo.gl/AbCdEf123 call 0612345678', 'phone'],
+    ['33.573110, -7.589843 call 0612345678', 'phone'],
+    ['06.1234, 56.78', 'phone'],
+    ['https://www.google.com/url?q=https://wa.me/212612345678', 'social_or_link'],
+    ['https://docs.google.com/forms/d/abc', 'social_or_link'],
+    ['https://google.com/maps.evil', 'social_or_link'],
+    ['https://google.com.evil.com/maps', 'social_or_link'],
+    ['https://mygoogle.com/maps', 'social_or_link'],
+    ['https://google.com@evil.com/maps', 'social_or_link'],
+    ['https://evil.com/?u=https://maps.app.goo.gl/AbCdEf', 'social_or_link'],
+    ['https://goo.gl/AbCdEf', 'social_or_link'],
+  ])('a location is no way around the rules: %s', (text, category) => {
+    expect(inspectMessage(text).blocked).toContain(category);
+  });
+
+  it('does not take a number written as a position for a real one', () => {
+    expect(inspectMessage('33.0612345678, -7.5898').suspicious).toBe(true);
+    expect(inspectMessage('33.573110, -7.589843')).toEqual({ blocked: [], suspicious: false });
+  });
 });
